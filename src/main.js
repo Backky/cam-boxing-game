@@ -49,6 +49,21 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
+/** Shrinks a panel that is still taller than the window (long message, very low window), so nothing ever scrolls or is cut off. */
+function fit() {
+  for (const id of ['menu', 'ready', 'result']) {
+    const el = $(id);
+    if (!el.offsetParent && getComputedStyle(el).display === 'none') continue;
+    el.style.zoom = 1;
+    const need = id === 'menu' ? [...el.children].reduce((h, c) => { const m = getComputedStyle(c); return h + (c.offsetHeight ? c.offsetHeight + parseFloat(m.marginTop) + parseFloat(m.marginBottom) : 0); }, 24) : el.offsetHeight + 16;
+    if (need > innerHeight) el.style.zoom = innerHeight / need;
+  }
+}
+addEventListener('resize', fit);
+const refit = new MutationObserver(fit);
+for (const id of ['menu', 'ready', 'result']) refit.observe($(id), { childList: true, subtree: true, characterData: true });
+refit.observe(document.body, { attributes: true, attributeFilter: ['data-screen', 'class'] });
+
 /* ---------- menu ---------- */
 const radio = (group, value, title, note, checked) => {
   const l = document.createElement('label'), i = document.createElement('input'), s = document.createElement('span');

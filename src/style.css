@@ -4,8 +4,10 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; }
-body { background: var(--ink); color: var(--paper); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+/* Everything is sized in rem, and rem follows the window, so each screen fits without scrolling. fit() in main.js covers the rest. */
+html { font-size: clamp(11px, min(2.1vh, 4.3vw), 20px); }
+html, body { height: 100%; overflow: hidden; }
+body { background: var(--ink); color: var(--paper); font: 1rem/1.5 "Segoe UI", system-ui, sans-serif; overflow: hidden; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 h1, h2, legend, .bar b, .clock, #call, #big, button { font-family: var(--head); font-stretch: condensed; }
 
@@ -18,15 +20,16 @@ button:disabled { opacity: .55; cursor: progress; }
 
 /* Screens */
 #menu, #ready, #result, #hud, #cam, #tools { display: none; }
-[data-screen=menu] #menu, [data-screen=ready] #ready, [data-screen=over] #result { display: block; }
+[data-screen=menu] #menu { display: flex; flex-direction: column; justify-content: center; }
+[data-screen=ready] #ready, [data-screen=over] #result { display: block; }
 [data-screen=fight] #hud { display: grid; }
 [data-screen=fight] #tools, [data-screen=practice] #tools { display: flex; }
 .camera[data-screen=fight] #cam, .camera[data-screen=practice] #cam, .camera[data-screen=ready] #cam { display: block; }
 
-#menu { position: fixed; inset: 0 auto 0 0; width: min(34rem, 100%); padding: clamp(1.25rem, 5vh, 3.5rem) clamp(1.25rem, 4vw, 3.5rem); overflow-y: auto; background: linear-gradient(90deg, rgba(11, 13, 18, .94) 70%, rgba(11, 13, 18, 0)); }
-h1 { font-size: clamp(2.8rem, 6vw, 4.6rem); line-height: .92; font-weight: 700; text-wrap: balance; }
-.lede { margin: 1rem 0 1.5rem; max-width: 26rem; font-size: 1.1rem; }
-fieldset { border: 0; padding: 0; margin-bottom: 1.3rem; display: grid; grid-template-columns: repeat(2, 1fr); gap: .5rem; max-width: 26rem; }
+#menu { position: fixed; inset: 0 auto 0 0; width: min(34rem, 100%); padding: 1.5rem clamp(1.25rem, 4vw, 3.5rem); overflow: hidden; background: linear-gradient(90deg, rgba(11, 13, 18, .94) 70%, rgba(11, 13, 18, 0)); }
+h1 { font-size: 3.6rem; line-height: .95; white-space: nowrap; font-weight: 700; text-wrap: balance; }
+.lede { margin: .6rem 0 1.1rem; max-width: 26rem; line-height: 1.4; font-size: 1.1rem; }
+fieldset { border: 0; padding: 0; margin-bottom: 1rem; display: grid; grid-template-columns: repeat(2, 1fr); gap: .5rem; max-width: 26rem; }
 #levels { grid-template-columns: repeat(3, 1fr); }
 legend { font-size: 1.15rem; font-weight: 600; margin-bottom: .4rem; }
 fieldset label { position: relative; cursor: pointer; }
@@ -36,8 +39,10 @@ fieldset small { display: block; color: var(--dim); font-weight: 400; font-size:
 fieldset label:hover span { border-color: var(--paper); }
 fieldset input:checked + span { border-color: var(--red); background: rgba(211, 37, 44, .24); }
 fieldset input:focus-visible + span { outline: 3px solid var(--amber); outline-offset: 2px; }
-.go { display: flex; flex-wrap: wrap; gap: .6rem; }
-#error { color: #ffb0a8; margin-top: .8rem; max-width: 26rem; }
+.go { display: flex; gap: .5rem; max-width: 26rem; margin-top: .3rem; }
+.go button { flex: auto; padding: .6rem .5rem; white-space: nowrap; }
+#error { color: #ffb0a8; margin-top: .6rem; max-width: 26rem; }
+#error:empty { display: none; }
 .fine { color: var(--dim); font-size: .9rem; margin-top: .8rem; max-width: 26rem; }
 
 /* HUD */
@@ -51,7 +56,7 @@ fieldset input:focus-visible + span { outline: 3px solid var(--amber); outline-o
 #stamina { background: var(--amber); }
 .clock { text-align: center; line-height: 1.05; text-shadow: 0 1px 6px #000; }
 .clock strong { display: block; font-size: 2.3rem; font-variant-numeric: tabular-nums; }
-#call { position: fixed; left: 50%; bottom: 13%; translate: -50%; font-size: 1.9rem; font-weight: 700; text-shadow: 0 2px 10px #000; opacity: 0; transition: opacity .35s; white-space: nowrap; }
+#call { position: fixed; left: 50%; bottom: 13%; translate: -50%; width: 94vw; text-align: center; text-wrap: balance; font-size: 1.9rem; font-weight: 700; text-shadow: 0 2px 10px #000; opacity: 0; transition: opacity .35s; }
 #call.on { opacity: 1; transition: none; }
 #big { position: fixed; left: 50%; top: 38%; translate: -50% -50%; width: 92vw; text-align: center; font-size: clamp(3rem, 10vw, 7.5rem); font-weight: 700; line-height: .95; text-shadow: 0 4px 30px #000; pointer-events: none; }
 #big small { display: block; font-size: .28em; line-height: 1.3; }
@@ -66,9 +71,9 @@ body:not(.camera) #camToggle, body:not(.camera) #recenter { display: none; }
 #skeleton { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); }
 #camNote { position: absolute; inset: auto 0 0; font-size: .8rem; padding: .1rem .5rem; background: rgba(11, 13, 18, .75); }
 #tools { position: fixed; left: 1rem; bottom: 1rem; gap: .4rem; }
-#tools button { font-size: .9rem; padding: .3rem .6rem; }
+#tools button { font-size: .9rem; padding: .3rem .6rem; white-space: nowrap; }
 
-#ready, #result { position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(32rem, 92vw); max-height: 94vh; overflow: auto; padding: 1.8rem; background: rgba(11, 13, 18, .9); border: 1px solid rgba(241, 237, 228, .25); border-radius: 6px; }
+#ready, #result { position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(32rem, 92vw); padding: 1.8rem; background: rgba(11, 13, 18, .9); border: 1px solid rgba(241, 237, 228, .25); border-radius: 6px; }
 h2 { font-size: 2.4rem; line-height: 1.05; margin-bottom: .4rem; }
 progress { width: 100%; height: 12px; margin: 1rem 0; accent-color: var(--red); }
 #ready ul { list-style: none; padding: 0; }
@@ -76,17 +81,19 @@ progress { width: 100%; height: 12px; margin: 1rem 0; accent-color: var(--red); 
 #ready li b { display: block; color: var(--paper); }
 dl { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; margin: 1rem 0 1.4rem; }
 dd { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
-@media (max-width: 640px) { #cam { bottom: 4rem; } .bar b { font-size: 1rem; } .clock strong { font-size: 1.7rem; } #hud { gap: .6rem; } }
+@media (max-width: 860px) { #cam { bottom: 4rem; } #tools button { padding: .3rem .4rem; } }
+@media (max-width: 640px) { .go, #tools { flex-wrap: wrap; } #tools { right: 1rem; } #cam { bottom: 6rem; } .bar b { font-size: 1rem; } .clock strong { font-size: 1.7rem; } #hud { gap: .6rem; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 body:not([data-screen=practice]) #viewToggle, #skip { display: none; }
 .guided #skip { display: inline-block; }
 .guided #ready ul { display: none; }
-.tune { margin-top: 1.2rem; max-width: 26rem; display: grid; gap: .3rem; justify-items: start; }
+.tune { margin-top: 1.1rem; max-width: 26rem; display: grid; grid-template-columns: 1fr auto; gap: .2rem .8rem; align-items: center; }
+.tune input, .tune small { grid-column: 1 / -1; }
 .tune label { font-family: var(--head); font-size: 1.15rem; font-weight: 600; }
 .tune input { width: 100%; accent-color: var(--red); }
 .tune small { color: var(--dim); font-size: .9rem; }
-.tune button { font-size: .95rem; padding: .3rem .7rem; margin-top: .3rem; }
+.tune button { font-size: .95rem; padding: .2rem .7rem; grid-area: 1 / 2; }
 #camTip { margin: .6rem 0; color: var(--dim); }
 #camTip.warn, #cam.tip #camNote { color: #f0b13c; }
 #cam.on.tip { opacity: 1; }
