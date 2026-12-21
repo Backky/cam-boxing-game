@@ -7,6 +7,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export class Mirror {
   constructor(rig) {
     this.rig = rig; this.pose = basePose(); this.base = basePose(); this.t = 0;
+    this.body = { yaw: 0, tilt: 0 };
+    this.arms = { L: { upper: new THREE.Vector3(), fore: new THREE.Vector3() }, R: { upper: new THREE.Vector3(), fore: new THREE.Vector3() } };
     this.head = { x: 0, duck: 0, back: 0, roll: 0 };
   }
 
@@ -16,20 +18,24 @@ export class Mirror {
     for (const key in h) h[key] += (motion.head[key] - h[key]) * k;
     const duck = clamp(h.duck, -0.05, 0.42);
     p.pelvis.set(h.x * 0.55, 0.84 - duck * 0.75, 0);
-    p.hipYaw = -0.2; p.yaw = 0; p.pitch = 0.08 + duck * 0.6 - h.back * 0.6; p.roll = -h.x * 1.1;
-    p.headPitch = 0.05; p.headYaw = 0; p.headRoll = -h.roll;
+    const b = this.body, live = motion.body ?? { yaw: 0, tilt: 0 };
+    b.yaw += (live.yaw - b.yaw) * k; b.tilt += (clamp(live.tilt, -0.6, 0.6) - b.tilt) * k;
+    p.yaw = b.yaw; p.hipYaw = b.yaw * 0.6; p.pitch = 0.06 + duck * 0.6 - h.back * 0.6; p.roll = -b.tilt;
+    p.headPitch = 0.05; p.headYaw = b.yaw * 0.15; p.headRoll = -h.roll;
+    // Feet follow the stance: the lead foot nearer the camera.
+    const lead = Math.sin(b.yaw) * 0.26;
+    p.lf.set(0.14, 0.1, -lead); p.rf.set(-0.14, 0.1, lead); p.heel = 0;
     // As in a mirror, your left hand is on the left of the picture, which is his right.
-    const cx = h.x * 0.95, cy = 1.36 - duck, breathe = Math.sin(this.t * 2) * 0.004;
-    for (const [mine, hand, pole] of [['L', p.rh, p.rp], ['R', p.lh, p.lp]]) {
-      const t = motion.hands[mine], side = mine === 'L' ? -1 : 1;
-      if (!t) { hand.set(cx + side * 0.24, cy - 0.52, 0.06); pole.set(side * 0.3, 0, -1); continue; }
-      const lift = 0.03 - (1.56 - 0.2 - 1.36);
-      hand.set(cx + t.x * 1.08, cy + t.y * 1.08 + lift + breathe, 0.06 + t.f * 0.95);
-      const ex = t.ex ?? side * 0.24, ey = t.ey ?? -0.28;
-      pole.set(cx + ex * 1.08 - (cx + side * 0.2 + hand.x) / 2, cy + ey - (cy + hand.y) / 2, (t.ef ?? 0) - t.f / 2 - 0.05);
-      if (pole.lengthSq() < 1e-4) pole.set(side, -1, 0);
-      pole.normalize();
+    for (const [mine, his] of [['L', 'R'], ['R', 'L']]) {
+      const t = motion.hands[mine], a = this.arms[his];
+      if (!t || t.sx === undefined) { a.upper.set(his === 'L' ? 0.15 : -0.15, -1, 0); a.fore.set(0, -1, 0.1); } else {
+        a.upper.set(t.ex - t.sx, t.ey - t.sy, t.ef - t.sf); a.fore.set(t.x - t.ex, t.y - t.ey, t.f - t.ef);
+        if (a.upper.lengthSq() < 1e-5) a.upper.set(0, -1, 0);
+        if (a.fore.lengthSq() < 1e-5) a.fore.set(0, 1, 0);
+      }
+      a.upper.normalize(); a.fore.normalize();
     }
+    p.arms = this.arms;
     this.rig.solve(p);
   }
 }

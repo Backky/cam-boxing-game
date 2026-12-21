@@ -9,6 +9,7 @@ import { Tracker } from './tracker.js';
 import { BloodView } from './blood.js';
 import { Mirror, mirrorCamera } from './mirror.js';
 import { Setup, loadProfile, saveProfile, PUNCHES } from './setup.js';
+import { CameraCheck, TIPS } from './camcheck.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,10 +32,11 @@ const sound = new Sound();
 const blood = new BloodView($('blood'));
 const reader = new MotionReader();
 const tracker = new Tracker($('video'));
+const check = new CameraCheck();
 
 let boxer, rigId, fight, screen = 'menu', useCamera = false, slow = 0, lastPose = 0, pixelRatio = Math.min(devicePixelRatio, 1.75);
 const rigs = new Map();
-let practice = false, mirror = null, mirrored = true, setup = null, profile = loadProfile();
+let startedAt = 0, practice = false, mirror = null, mirrored = true, setup = null, profile = loadProfile();
 reader.profile = profile; reader.sensitivity = profile?.sensitivity ?? 1;
 
 function resize() {
@@ -87,7 +89,7 @@ async function begin(camera, empty = false) {
     if (practice) mirror ??= new Mirror(await loadRig(rigId === '03' ? '04' : '03', '#b3161c'));
     if (!camera) { reader.state = keyState(); startFight(); return; }
     $('start').textContent = 'Starting camera\u2026';
-    if (!tracker.running) await tracker.start(onPose);
+    if (!tracker.running) { await tracker.start(onPose); startedAt = performance.now(); }
     calibrate();
   } catch (e) {
     const why = { NotAllowedError: `This browser is blocking the camera. In Chrome or Edge, open ${location.origin} and choose Allow. If you already blocked it, click the icon left of the address and turn Camera on.`, NotFoundError: 'No camera was found. Plug one in, or use the keyboard.', NotReadableError: 'Another app is using the camera. Close it and try again.' };
@@ -173,6 +175,8 @@ function onPose(data) {
   if (setup) { setup.sample(Math.min(0.1, (performance.now() - lastPose) / 1000)); setup.punches(punches); }
   lastPose = performance.now();
   drawSkeleton(data.image);
+  check.light = tracker.light;
+  check.update({ image: data.image, unit: reader.neutral ? reader.neutral.shoulders * reader.scale * data.h / data.w : reader.m ? reader.m.shoulders * data.h / data.w : 0.2, fps: tracker.stats.fps > 1 && performance.now() - startedAt > 6000 ? tracker.stats.fps : 0 }, lastPose);
   if (window.__game) window.__game.log.push(...punches.map((p) => ({ ...p, t: data.t })));
   punches.forEach(throwPunch);
 }
@@ -210,7 +214,7 @@ function readKeys(dt) {
   const goal = { x: (on('ArrowRight', 'KeyD') - on('ArrowLeft', 'KeyA')) * 0.26, duck: on('ArrowDown', 'KeyS') * 0.28, back: on('ArrowUp', 'KeyW') * 0.27, roll: 0 };
   goal.roll = goal.x * 0.9;
   for (const a in goal) st.head[a] += (goal[a] - st.head[a]) * k;
-  st.guard = on('Space');
+  st.guard = on('Space') ? 'high' : '';
   const g = st.guard ? { x: 0.085, y: 0.14, f: 0.12 } : { x: 0.17, y: -0.01, f: 0.2 };
   for (const s of ['L', 'R']) {
     const h = (st.hands[s] ??= { x: s === 'L' ? -g.x : g.x, y: g.y, f: g.f });
@@ -221,7 +225,7 @@ function readKeys(dt) {
 /* ---------- fight events ---------- */
 let callT = 0, lostT = 0;
 function call(text) { $('call').textContent = text; $('call').className = 'on'; callT = 0.9; }
-const kindName = (p) => (p.kind === 'straight' ? (p.hand === 'L' ? 'Jab' : 'Cross') : p.kind === 'hook' ? 'Hook' : 'Uppercut');
+const kindName = (p) => (p.kind === 'straight' ? (p.hand === 'L' ? 'Jab' : 'Cross') : p.kind === 'hook' ? 'Hook' : p.kind === 'overhand' ? 'Overhand' : 'Uppercut');
 
 /** 0 until someone has taken a real beating, then up to 1. */
 const bleeding = (who) => Math.min(1, Math.max(0, (who.wounds - 14) / 90));
@@ -339,12 +343,14 @@ function updateHud(dt) {
 
 function updateReady() {
   const t = reader.state.tracked && performance.now() - lastPose < 600;
-  $('readyText').textContent = !t ? 'Step back until your head and both shoulders are in the picture.' : 'Raise your fists to your chin and hold still for a second.';
+  $('readyText').textContent = !t ? 'Step back until your head and both shoulders are in the picture.' : 'Stand the way you box, side-on is fine. Fists to your chin and hold still for a second.';
   $('readyBar').value = t ? reader.calibration : 0;
+  $('camTip').textContent = !t ? '' : check.tip ? TIPS[check.tip] : 'Camera picture looks good.';
+  $('camTip').className = check.tip ? 'warn' : '';
   if (setup) {
     const s = setup.step;
     $('readyTitle').textContent = s === 'reach' ? 'Arms out to the sides' : 'Now punch';
-    if (t) $('readyText').textContent = s === 'reach' ? 'Stretch both arms straight out sideways, like a T, and hold. This measures your reach.'
+    if (t) $('readyText').textContent = s === 'reach' ? 'Just this once, face the camera squarely. Stretch both arms straight out sideways, like a T, and hold. This measures your shoulders and reach.'
       : `Throw ${PUNCHES} straight punches at the camera, bringing your hand back each time. ${Math.min(setup.count, PUNCHES)} of ${PUNCHES} seen.`;
     $('readyBar').value = t ? setup.progress : 0;
     if (s === 'done') finishSetup();
@@ -355,6 +361,13 @@ function updateReady() {
   if (profile) return enter();
   setup = new Setup(reader); reader.sensitivity = 1;
   document.body.classList.add('guided');
+}
+
+/** Empty ring: what tracking makes of you right now. */
+const DODGES = { left: 'Slipping left', right: 'Slipping right', duck: 'Ducking', back: 'Leaning back' };
+function showReadout() {
+  const st = reader.state, yaw = st.body.yaw, reach = (h) => `${Math.round((st.hands[h]?.extension ?? 0) * 100)}%`;
+  $('readout').textContent = !st.tracked ? '' : [Math.abs(yaw) < 0.35 ? 'Facing the camera' : yaw > 0 ? 'Left side forward' : 'Right side forward', DODGES[st.dodge], st.guard === 'high' ? 'Guard up' : st.guard === 'low' ? 'Body covered' : 'Guard open', `Left arm ${reach('L')} out`, `Right arm ${reach('R')} out`].filter(Boolean).join('  \u00b7  ');
 }
 
 const IDLE = { state: 'idle', t: 0, move: null, react: null };
@@ -371,12 +384,14 @@ function tick(now) {
 
   if (useCamera && (screen === 'fight' || screen === 'practice')) {
     const ok = reader.state.tracked && now - lastPose < 600;
-    $('camNote').textContent = !ok ? 'Can\u2019t see you' : !reader.neutral ? 'Recentring, hold still' : `${reader.state.guard ? 'Guard up' : 'Tracking'}, ${Math.round(tracker.stats.fps)} fps`;
-    if (!ok) reader.state.guard = false;
+    $('camNote').textContent = !ok ? 'Can\u2019t see you' : !reader.neutral ? 'Recentring, hold still' : check.tip ? TIPS[check.tip] : `${reader.state.guard === 'low' ? 'Body covered' : reader.state.guard ? 'Guard up' : 'Tracking'}, ${Math.round(tracker.stats.fps)} fps`;
+    $('cam').classList.toggle('tip', !!check.tip && ok);
+    if (!ok) reader.state.guard = reader.state.dodge = '';
     lostT = ok ? 0 : lostT + raw;
     $('cam').classList.toggle('on', showCam || lostT > 1.5); // reappears if the player has left the picture
   }
   if (!useCamera && screen === 'fight') readKeys(dt);
+  if (screen === 'practice') showReadout();
   if (screen === 'practice' && callT > 0 && (callT -= dt) <= 0) $('call').className = '';
   if (screen === 'ready') { $('camNote').textContent = 'Camera on'; updateReady(); }
 

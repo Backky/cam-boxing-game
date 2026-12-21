@@ -30,7 +30,8 @@ export class Boxer {
     if (point) this.flesh = { point: point.clone(), dir: (dir ?? V(0, 0, -1)).clone(), size: Math.min(0.034, 0.008 + s * 0.0022), t: 0, target, off: null };
     if (target === 'body') { this.sp.body.v += s * 0.9; this.sp.pitch.v += s * 0.6; this.sp.yaw.v += side * s * 0.25; return; }
     this.sp.jaw.v += s * 0.6;
-    if (kind === 'straight') { this.sp.pitch.v -= s * 1.25; this.sp.yaw.v += side * s * 0.4; }
+    if (kind === 'overhand') { this.sp.pitch.v += s * 0.9; this.sp.yaw.v += side * s * 1.1; this.sp.roll.v -= side * s * 0.6; }
+    else if (kind === 'straight') { this.sp.pitch.v -= s * 1.25; this.sp.yaw.v += side * s * 0.4; }
     else if (kind === 'hook') { this.sp.yaw.v += side * s * 1.7; this.sp.roll.v -= side * s * 0.8; }
     else this.sp.pitch.v -= s * 1.9;
   }

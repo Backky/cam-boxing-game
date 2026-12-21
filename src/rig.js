@@ -122,14 +122,33 @@ export async function loadRig(id, gloveColor) {
     rotateWorld(hips, local(0, p.hipYaw, 0));
     for (const s of [B.Spine1, B.Spine2]) rotateWorld(s, local(p.pitch / 2, (p.yaw - p.hipYaw) / 2, p.roll / 2));
 
+    // The collar bones hang from the neck on this skeleton. Remember where the chest puts them, so turning
+    // the head does not drag the shoulders round with it.
+    const collars = ['L', 'R'].map((k) => { const c = B[`${k}_Clavicle`]; return [c, c.getWorldPosition(V()), wq(c)]; });
     const headGoal = local(p.headPitch, p.headYaw, p.headRoll).multiply(rq).multiply(bindQ.head);
     const delta = headGoal.clone().multiply(wq(B.Head).invert());
     rotateWorld(B.Neck, Q().slerp(delta, 0.45));
     setWorld(B.Head, headGoal);
+    for (const [c, at, q] of collars) { c.position.copy(c.parent.worldToLocal(at)); setWorld(c, q); }
     if (p.jaw) { B.MJaw.rotateZ(-p.jaw); B.MJaw.updateWorldMatrix(false, true); }
 
     for (const s of ['L', 'R']) {
       const left = s === 'L', upper = B[`${s}_UpperArm`], fore = B[`${s}_Forearm`], hand = B[`${s}_Hand`], foot = B[`${s}_Foot`];
+      const arm = p.arms?.[s], pull = left ? p.lp : p.rp;
+      if (arm) { // follow the directions of a real upper arm and forearm
+        const from = root.worldToLocal(upper.getWorldPosition(V()));
+        const elbow = from.clone().addScaledVector(arm.upper, L.arm1), wrist = elbow.clone().addScaledVector(arm.fore, L.arm2);
+        // An arm across the face passes in front of it. The camera can't see that depth, so add what is missing.
+        const face = root.worldToLocal(B.Head.getWorldPosition(V())).add(V(0, 0.1, 0.05));
+        let push = 0;
+        for (let i = 0; i <= 5; i++) {
+          const q = elbow.clone().lerp(wrist, i / 5 * 1.4), flat = Math.hypot(q.x - face.x, q.y - face.y);
+          if (flat < 0.19 && q.z > face.z - 0.25) push = Math.max(push, Math.sqrt(0.19 ** 2 - flat ** 2) - (q.z - face.z));
+        }
+        wrist.z += push; elbow.z += push * 0.6;
+        (left ? p.lh : p.rh).copy(wrist); pull.copy(elbow).sub(from.lerp(wrist, 0.5)).normalize();
+        if (pull.lengthSq() < 0.5) pull.set(left ? 0.4 : -0.4, -1, 0).normalize();
+      }
       const target = toWorld(left ? p.lh : p.rh);
       // The shoulder blade follows the hand a little so reaches look full.
       const sh = upper.getWorldPosition(V()), reach = target.clone().sub(sh), far = reach.length();

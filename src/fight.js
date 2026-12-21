@@ -14,23 +14,28 @@ export const LEVELS = {
   hard: { label: 'Champion', tempo: 0.7, gap: [0.25, 0.75], combo: 0.72, block: 0.5, slip: 0.2, counter: 0.85, dmg: 1.25, hp: 235, rise: 0.95 },
 };
 
-export const PLAYER_DMG = { straight: { L: 3.5, R: 7.5 }, hook: { L: 8.5, R: 9 }, uppercut: { L: 9, R: 10 } };
+export const PLAYER_DMG = { straight: { L: 3.5, R: 7.5 }, hook: { L: 8.5, R: 9 }, uppercut: { L: 9, R: 10 }, overhand: { L: 9.5, R: 11 } };
 // Damage left when the same punch is repeated: the 1st, 2nd, 3rd... time in the last few punches.
 const STALE = [1, 0.9, 0.65, 0.45, 0.3];
 export const ROUNDS = 3, ROUND_TIME = 90;
 const ARRIVE = 0.09; // seconds from a detected punch to glove contact
 
 /** Did the player's head movement take them out of the path of this move? */
-export function evaded(move, head) {
-  const slip = Math.abs(head.x);
+export function evaded(move, head, dodge = '') {
+  const slip = dodge === 'left' || dodge === 'right' ? Math.max(0.2, Math.abs(head.x)) : Math.abs(head.x);
+  if (dodge === 'back') head = { ...head, back: Math.max(0.23, head.back) };
+  if (dodge === 'duck') head = { ...head, duck: Math.max(0.16, head.duck) };
   if (move.target === 'body') return head.back > 0.18 || slip > 0.26;
   if (move.kind === 'straight') return slip > 0.15 || head.duck > 0.15 || head.back > 0.22;
   if (move.kind === 'hook') return head.duck > 0.13 || head.back > 0.19;
   return slip > 0.15 || head.back > 0.18;
 }
 
-export function guardFactor(move) {
-  if (move.target === 'body') return 0.6;
+/** Share of a punch that gets through. guard is 'high' (or true), 'low' or ''. */
+export function guardFactor(move, guard = 'high') {
+  if (!guard) return 1;
+  if (guard === 'low') return move.target === 'body' ? 0.15 : 1;
+  if (move.target === 'body') return 0.75;
   return move.kind === 'uppercut' ? 0.45 : 0.12;
 }
 
@@ -117,7 +122,7 @@ export class Fight {
       return;
     }
     if (outcome === 'slip') { this.emit('oppSlip', p); pl.combo = 0; return; }
-    let dmg = PLAYER_DMG[p.kind][p.hand] * (0.6 + 0.6 * p.power) * tired * (p.target === 'body' ? 0.85 : 1) * STALE[stale];
+    let dmg = PLAYER_DMG[p.kind][p.hand] * (0.6 + 0.6 * p.power) * (0.8 + 0.2 * Math.min(1, (p.extension ?? 0.7) / 0.7)) * tired * (p.target === 'body' ? 0.85 : 1) * STALE[stale];
     if (outcome === 'block') { o.hp = Math.max(1, o.hp - dmg * 0.1); this.emit('oppBlock', p); pl.combo = 0; return; }
     pl.combo += 1; pl.comboT = 1.6; pl.best = Math.max(pl.best, pl.combo);
     dmg *= (counter ? 1.5 : 1) * Math.min(1.5, 1 + (stale ? 0 : 0.08 * (pl.combo - 1)));
@@ -156,12 +161,14 @@ export class Fight {
     this.emit('over', this.result);
   }
 
-  resolveOpp(head, guard) {
+  resolveOpp(head, guard, dodge) {
     const m = this.opp.move, pl = this.player;
     const name = Object.keys(MOVES).find((k) => MOVES[k] === m);
-    if (evaded(m, head)) { pl.dodged += 1; pl.stamina = Math.min(1, pl.stamina + 0.12); this.emit('dodge', { move: name }); return true; }
+    if (evaded(m, head, dodge)) { pl.dodged += 1; pl.stamina = Math.min(1, pl.stamina + 0.12); this.emit('dodge', { move: name }); return true; }
     let dmg = m.dmg * this.level.dmg * (0.85 + this.rng() * 0.3);
-    if (guard) { dmg *= guardFactor(m); pl.blocked += 1; }
+    const through = guardFactor(m, guard);
+    guard = through < 1; // covering the wrong place doesn't help
+    if (guard) { dmg *= through; pl.blocked += 1; }
     if (!guard) pl.wounds += dmg;
     pl.hp -= dmg; this.opp.dealt += guard ? 0 : dmg; pl.combo = 0;
     this.emit('playerHit', { move: name, dmg, guard, kind: m.kind, target: m.target, hand: m.hand });
@@ -171,7 +178,7 @@ export class Fight {
 
   chooseMove(head, guard) {
     const w = { jab: 3, cross: 2, leadHook: 1.5, rearHook: 1, uppercut: 0.8, bodyHook: 1 };
-    if (guard) { w.bodyHook += 2; w.uppercut += 1.4; }
+    if (guard === 'low') { w.cross += 2; w.rearHook += 1; } else if (guard) { w.bodyHook += 2; w.uppercut += 1.4; }
     if (head.duck > 0.12) w.uppercut += 3;
     if (Math.abs(head.x) > 0.12) { w.leadHook += 1.5; w.rearHook += 1.5; }
     let r = this.rng() * Object.values(w).reduce((a, b) => a + b, 0);
@@ -179,7 +186,7 @@ export class Fight {
     return MOVES.jab;
   }
 
-  updateOpp(dt, head, guard) {
+  updateOpp(dt, head, guard, dodge) {
     const o = this.opp, L = this.level;
     o.t += dt;
     this.poise -= dt;
@@ -193,7 +200,7 @@ export class Fight {
         break;
       case 'strike':
         if (o.t >= o.move.strike) {
-          const missed = this.resolveOpp(head, guard);
+          const missed = this.resolveOpp(head, guard, dodge);
           if (this.phase === 'fight') { o.missed = missed; this.setOpp('recover', o.move); }
         }
         break;
@@ -221,7 +228,7 @@ export class Fight {
     this.cards.push([a, b]);
   }
 
-  update(dt, { head, guard }) {
+  update(dt, { head, guard, dodge = '' }) {
     const pl = this.player, o = this.opp;
     this.time += dt;
     pl.stamina = Math.min(1, pl.stamina + dt * (guard ? 0.2 : 0.15));
@@ -234,7 +241,7 @@ export class Fight {
       const due = this.pending.filter((q) => q.t <= 0);
       this.pending = this.pending.filter((q) => q.t > 0);
       for (const q of due) this.resolvePlayer(q);
-      if (this.phase === 'fight') this.updateOpp(dt, head, guard);
+      if (this.phase === 'fight') this.updateOpp(dt, head, guard, dodge);
       if (this.phase === 'fight' && this.clock <= 0) this.endRound();
     } else if (this.phase === 'oppDown') {
       o.t += dt;

@@ -1,3 +1,5 @@
+import { brightness } from './camcheck.js';
+
 /** Pick a normal colour camera: laptops with face login also expose an infrared one that pose tracking can't use. */
 export function preferredCamera(devices, currentLabel) {
   const odd = /\b(ir|infrared|depth|virtual)\b/i;
@@ -62,12 +64,23 @@ export class Tracker {
         const { videoWidth: w, videoHeight: h } = this.video;
         const k = Math.min(1, 512 / w);
         const frame = await createImageBitmap(this.video, { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k) });
+        this.meter(frame);
         const t = Math.max(performance.now(), this.lastT + 1);
         this.lastT = t;
         this.worker.postMessage({ frame, t }, [frame]);
       } catch { this.busy = false; }
     };
     next();
+  }
+
+  /** Measures the light about once a second, on a thumbnail. */
+  meter(frame) {
+    const now = performance.now();
+    if (now - (this.metered ?? -1e9) < 1000) return;
+    this.metered = now;
+    this.thumb ??= Object.assign(document.createElement('canvas'), { width: 32, height: 24 }).getContext('2d', { willReadFrequently: true });
+    this.thumb.drawImage(frame, 0, 0, 32, 24);
+    this.light = brightness(this.thumb.getImageData(0, 0, 32, 24).data, 32, 24);
   }
 
   stop() {

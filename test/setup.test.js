@@ -10,7 +10,7 @@ test('setup measures arms only while they are stretched out, then counts punches
   assert.equal(s.step, 'reach');
   reader.last.L = arm();
   for (let i = 0; i < 30; i++) s.sample(0.05);
-  assert.equal(s.step, 'punch'); assert.ok(Math.abs(reader.neutral.arm - 0.85) < 1e-6);
+  assert.equal(s.step, 'punch'); assert.ok(Math.abs(reader.neutral.arm - 0.85 / 0.91) < 1e-6);
   for (let i = 0; i < 120; i++) s.sample(0.05); // six quiet seconds
   assert.ok(reader.sensitivity > 1 && reader.sensitivity <= 1.4);
   for (let i = 0; i < PUNCHES; i++) s.punches([{}]);

@@ -48,7 +48,8 @@ function advance(dt) {
     const k = script.keys, i = Math.max(0, k.findLastIndex((q) => q.t <= script.t)), a = k[i], b = k[Math.min(i + 1, k.length - 1)];
     const u = b === a ? 1 : (script.t - a.t) / (b.t - a.t), mix = (x = 0, y = 0) => x + (y - x) * u, p = actor.pose;
     p.lh.set(...a.L.map((v, n) => mix(v, b.L[n]))); p.rh.set(...a.R.map((v, n) => mix(v, b.R[n])));
-    p.pelvis.set(0, 0.85 - mix(a.crouch, b.crouch), 0); p.pitch = 0.1 + mix(a.pitch, b.pitch); p.yaw = mix(a.yaw, b.yaw); p.hipYaw = p.yaw / 2; p.roll = 0;
+    p.pelvis.set(0, 0.85 - mix(a.crouch, b.crouch), 0); p.pitch = 0.1 + mix(a.pitch, b.pitch); p.yaw = mix(a.yaw, b.yaw); p.hipYaw = p.yaw / 2;
+    p.pelvis.x = mix(a.x, b.x); p.roll = mix(a.roll, b.roll); p.headRoll = p.roll * 0.4; // roll leans the body, x steps sideways
     rig.solve(p);
   } else if (window.__sim?.hands) { // fixed hand positions, in the boxer's own metres
     const { L, R } = window.__sim.hands, p = actor.pose;
@@ -75,12 +76,27 @@ async function manual() {
   if (!tr.worker) await tr.startWorker();
   tr.onPose = tr.onPose ?? g.onPose;
 }
+// What a real webcam does to the picture: smear during the exposure, dim light and grain.
+let look = null;
+const film = document.createElement('canvas'); film.width = 640; film.height = 480;
+const fx = film.getContext('2d', { willReadFrequently: false });
+const grain = document.createElement('canvas'); grain.width = 700; grain.height = 540;
+{ const g = grain.getContext('2d'), d = g.createImageData(700, 540); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() * 255; d.data[i + 3] = 255; } g.putImageData(d, 0, 0); }
+function expose(dt) {
+  if (!look) { advance(dt); return canvas; }
+  const n = 5, open = look.exposure ?? 0.7; // the shutter is open for the last part of the frame
+  advance(dt * (1 - open));
+  for (let i = 0; i < n; i++) { advance(dt * open / n); fx.globalAlpha = 1 / (i + 1); fx.drawImage(canvas, 0, 0); }
+  fx.globalAlpha = 1;
+  if (look.light < 1) { fx.fillStyle = `rgba(0,0,0,${1 - look.light})`; fx.fillRect(0, 0, 640, 480); }
+  if (look.grain) { fx.globalAlpha = look.grain; fx.globalCompositeOperation = 'overlay'; fx.drawImage(grain, -Math.random() * 60, -Math.random() * 60); fx.globalAlpha = 1; fx.globalCompositeOperation = 'source-over'; }
+  return film;
+}
 async function step(n = 1, each) {
   const g = window.__game, tr = g.tracker;
   for (let i = 0; i < n; i++) {
     clock += 1000 / fps;
-    advance(1 / fps);
-    const frame = await createImageBitmap(canvas);
+    const frame = await createImageBitmap(expose(1 / fps));
     const t = clock;
     const done = new Promise((res) => { const cb = tr.onPose; tr.onPose = (d) => { tr.onPose = cb; cb(d); res(d); }; });
     tr.worker.postMessage({ frame, t }, [frame]);
@@ -98,6 +114,13 @@ window.__sim = {
   play(keys) { script = keys && { t: 0, keys }; },
   setFps(v) { fps = v; },
   fps: () => fps,
+  webcam(v) { look = v; }, // { light, grain, exposure } or null for a perfect picture
+  /** Where the figure's joints really are in the picture, to compare with what tracking says. */
+  truth() {
+    const at = (b) => { const v = rig.bones[b].getWorldPosition(new THREE.Vector3()).project(cam); return [v.x / 2 + 0.5, 0.5 - v.y / 2]; };
+    return [at('L_Hand'), at('R_Hand'), at('Head')];
+  },
+  phase(t) { actor.time = t; },
   distance(z) { cam.position.z = z; }, // move the camera to imitate the player stepping back
   canvas, actor,
   punch(move) { act = { state: 'windup', t: 0, move, windup: 0.25, react: null }; },

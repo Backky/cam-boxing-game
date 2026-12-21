@@ -87,3 +87,8 @@ body:not([data-screen=practice]) #viewToggle, #skip { display: none; }
 .tune input { width: 100%; accent-color: var(--red); }
 .tune small { color: var(--dim); font-size: .9rem; }
 .tune button { font-size: .95rem; padding: .3rem .7rem; margin-top: .3rem; }
+#camTip { margin: .6rem 0; color: var(--dim); }
+#camTip.warn, #cam.tip #camNote { color: #f0b13c; }
+#cam.on.tip { opacity: 1; }
+#readout { display: none; position: fixed; top: 1rem; left: 50%; translate: -50% 0; width: max-content; max-width: 94vw; margin: 0; padding: .3rem .8rem; background: rgba(11, 13, 18, .75); border-radius: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+[data-screen=practice] #readout:not(:empty) { display: block; }

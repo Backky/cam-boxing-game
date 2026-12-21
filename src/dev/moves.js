@@ -4,6 +4,28 @@ const BEND = { crouch: 0.16, pitch: 0.45 }, BG = { L: [0.11, 1.2, 0.5], R: [-0.1
 const at = (t, ...o) => Object.assign({ t }, ...o);
 const strike = (base, hand, hit, load, extra = {}) => [at(0, base), at(0.5, base), ...(load ? [at(0.72, base, { [hand]: load })] : []), at(0.86, base, { [hand]: hit }, extra), at(0.93, base, { [hand]: hit }, extra), at(1.2, base), at(1.9, base)];
 
+const move = (a, b, up = 0.18, hold = 0.35) => [at(0, a), at(0.6, a), at(0.6 + up, b), at(0.6 + up + hold, b), at(0.85 + up + hold, a), at(1.5 + up + hold, a)];
+const RIBS = { L: [0.15, 1.12, 0.26], R: [-0.15, 1.12, 0.26] };
+/** Head movement and guards: name: [what the middle of the movement should read as, keyframes] */
+export const HEAD_MOVES = {
+  'slip left': ['left', move(G, { ...G, roll: -0.32, L: [0.23, 1.38, 0.3], R: [0.01, 1.38, 0.3] })],
+  'slip right': ['right', move(G, { ...G, roll: 0.32, L: [-0.01, 1.38, 0.3], R: [-0.23, 1.38, 0.3] })],
+  duck: ['duck', move(G, { ...BG, crouch: 0.2 })],
+  'lean back': ['back', move(G, { ...G, pitch: -0.42, L: [0.11, 1.42, 0.12], R: [-0.11, 1.42, 0.12] }, 0.22)],
+  'small sway': ['', move(G, { ...G, roll: 0.07 })],
+  'step to the side': ['', move(G, { ...G, x: 0.12, L: [0.23, 1.42, 0.3], R: [0.01, 1.42, 0.3] }, 0.4, 1.8)],
+  'stand still': ['', [at(0, G), at(2.5, G)]],
+};
+/** name: [guard expected at the end, keyframes] */
+export const GUARDS = {
+  'hands high': ['high', [at(0, HANG), at(0.4, HANG), at(0.7, G), at(2, G)]],
+  'tight block': ['high', [at(0, G), at(0.5, G), at(0.7, BLOCK), at(2, BLOCK)]],
+  'cover ribs': ['low', [at(0, G), at(0.5, G), at(0.75, RIBS), at(2, RIBS)]],
+  'hands down': ['', [at(0, G), at(0.5, G), at(0.8, HANG), at(2, HANG)]],
+  'one hand up': ['', [at(0, G), at(0.5, G), at(0.8, { L: G.L, R: HANG.R }), at(2, { L: G.L, R: HANG.R })]],
+  'arms wide': ['', [at(0, G), at(0.5, G), at(0.9, { L: [0.7, 1.4, 0.05], R: [-0.7, 1.4, 0.05] }), at(2, { L: [0.7, 1.4, 0.05], R: [-0.7, 1.4, 0.05] })]],
+};
+
 /** name: [expected detections, keyframes] */
 export const PLAYER_MOVES = {
   'raise guard': ['', [at(0, HANG), at(0.5, HANG), at(0.8, G), at(1.7, G)]],
@@ -31,10 +53,29 @@ export const PLAYER_MOVES = {
   'right hook': ['R hook head', strike(G, 'R', [0.05, 1.45, 0.45], [-0.55, 1.38, 0.2], { yaw: 0.6 })],
 };
 
-export async function check(names = Object.keys(PLAYER_MOVES), reps = 2, trace = false) {
+const swing = (hand, m) => { // over the top, through the target and on across the body
+  const base = hand === 'R' ? 1 : -1, P = (x, y, z) => [-x * base, y, z];
+  return [at(0, G), at(0.5, G), at(0.74, G, { [hand]: P(0.36, 1.78, 0.1) }), at(0.88, G, { [hand]: P(-0.02, 1.56, 0.68), yaw: 0.5 * base }), at(1.02, G, { [hand]: P(-0.3, m, 0.45), yaw: 0.7 * base }), at(1.35, G), at(1.9, G)];
+};
+Object.assign(PLAYER_MOVES, {
+  'right overhand': ['R overhand head', strike(G, 'R', [0, 1.5, 0.72], [-0.36, 1.78, 0.1], { yaw: 0.5 })],
+  'left overhand': ['L overhand head', strike(G, 'L', [0, 1.5, 0.72], [0.36, 1.78, 0.1], { yaw: -0.5 })],
+  'right overhand swing': ['R overhand head', swing('R', 1.45)],
+  'left overhand swing': ['L overhand head', swing('L', 1.45)],
+});
+export const OVERHANDS = Object.keys(PLAYER_MOVES).filter((k) => /overhand/.test(k));
+
+/** The same movement from a side-on boxing stance. lead is the hand nearer the camera. */
+export function inStance(keys, lead) {
+  const turn = lead === 'L' ? -0.85 : 0.85;
+  const hand = (v, h) => (v[1] < 1 ? v : [v[0], v[1], v[2] + (h === lead ? 0.1 : -0.05)]);
+  return keys.map((k) => ({ ...k, yaw: (k.yaw ?? 0) * 0.6 + turn, L: hand(k.L, 'L'), R: hand(k.R, 'R') }));
+}
+
+export async function check(names = Object.keys(PLAYER_MOVES), reps = 2, trace = false, lead = '') {
   const g = window.__game, s = window.__sim, fps = s.fps(), out = {};
   for (const n of names) {
-    const [want, keys] = PLAYER_MOVES[n], got = [], rows = [];
+    const [want, plain] = PLAYER_MOVES[n], keys = lead ? inStance(plain, lead) : plain, got = [], rows = [];
     for (let i = 0; i < reps; i++) {
       s.play(keys); await s.step(2); g.log.length = 0;
       await s.step(Math.ceil(keys.at(-1).t * fps), (d, k) => {

@@ -53,7 +53,8 @@ export class PlayerView {
     const dir = V(t.x - t.ex, t.y - t.ey, t.ef - t.f);
     if (dir.lengthSq() > 1e-4) H.dir.lerp(dir.normalize(), a).normalize();
     this.reachHim(H, side);
-    H.shoulder.copy(base).add(V(side * 0.2, -SHOULDER_DROP, 0.1));
+    // The shoulder line turns with the player's stance.
+    H.shoulder.copy(base).add(V(side * 0.2 * Math.cos(this.yaw), -SHOULDER_DROP, 0.1 - (t.sf ?? 0)));
   }
 
   /** A webcam can't tell exactly how far a fist travelled, so a punch that connects is carried the last stretch to him. */
@@ -68,6 +69,7 @@ export class PlayerView {
 
   aimOf(kind, side, straight) {
     if (kind === 'hook') return V(-side * 0.85, 0.02, -0.5).normalize();
+    if (kind === 'overhand') return V(-side * 0.35, -0.5, -0.8).normalize();
     return kind === 'uppercut' ? V(-side * 0.1, 0.72, -0.7).normalize() : straight;
   }
 
@@ -151,6 +153,7 @@ export class PlayerView {
 
   update(dt, motion, downed, watchFloor = false, live = false, solids = null) {
     const h = motion.head, goal = HOME.clone().add(V(h.x, -h.duck, h.back));
+    this.yaw = motion.body?.yaw ?? 0;
     this.head.lerp(goal, damp(30, dt));
     this.shake *= Math.exp(-dt * 7); this.kick.multiplyScalar(Math.exp(-dt * 8));
     this.fall += ((downed ? 1 : 0) - this.fall) * damp(4, dt);

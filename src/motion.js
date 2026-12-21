@@ -6,11 +6,14 @@
 //   up    how high the wrist is above the shoulder
 //   fore  apparent forearm length / real length: 1 upright (guard, block), small when it points at the camera
 //   fold  apparent upper-arm length / real length: 1 hanging in guard, about 0.4 when extended at the camera
+import { LandmarkFilter } from './filter.js';
+
 const NOSE = 0, EAR_L = 7, EAR_R = 8;
 const ARM = { L: { s: 11, e: 13, w: 15 }, R: { s: 12, e: 14, w: 16 } };
 const SHOULDER_M = 0.36; // assumed shoulder width, converts image units to metres
 const WINDOW = 230; // ms of arm history examined for a punch
-const MIN_SPEED = { straight: 2.4, hook: 4, uppercut: 3 }; // drifting back to guard is slower than this
+const TORSO = 0.62; // shoulder width / torso length seen from the front, until this player's own is known
+const MIN_SPEED = { straight: 2.4, hook: 3.5, uppercut: 3, overhand: 4 }; // drifting back to guard is slower than this
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /** Decide whether an arm's recent path is a punch. hist is oldest first; other is the other arm's path. Returns null or {kind, speed}. */
@@ -22,16 +25,26 @@ export function classify(hist, sensitivity = 1, other = []) {
     if (speed > min * k && (!best || speed > best.speed)) best = { kind, speed };
   };
   const o = other.at(-1), most = (key, sign) => (o ? Math.max(0, ...other.map((p) => sign * (o[key] - p[key]))) : 0);
-  const together = most('up', 1) > 0.25 || most('fold', -1) > 0.22; // both arms moving up or out is a guard or block, not a punch
+  // Unless one arm is clearly stretched out alone: then the other is only being carried round by the shoulders.
+  const alone = o && now.fore < 0.7 && now.extension - o.extension > 0.5;
+  const together = !alone && (most('up', 1) > 0.25 || most('fold', -1) > 0.22); // both arms moving up or out is a guard or block, not a punch
+  const closing = o && Math.max(0, ...other.map((p) => p.out - o.out)) > 0.28 && o.out > -0.3 && other[0].out > 0.2; // both hands coming in from wide
+  const reaching = o && o.extension - Math.min(...other.map((p) => p.extension)) > 0.35;
+  const sinking = most('up', -1) > 0.13; // the other hand drops too: bending down or lowering both hands
   const outside = Math.max(...hist.map((p) => p.out)), deepest = Math.min(...hist.map((p) => p.up));
   // A fist that has just stopped. Halfway up, a block looks like a jab; once stopped, the block is clearly higher.
   const prev = hist.at(-2), stopped = !!prev && Math.abs(now.up - prev.up) < 0.1 && Math.abs(now.fold - prev.fold) < 0.09;
+  const high = Math.max(...hist.map((p) => (p.elbowUp > -0.3 && p.out > 0.1 ? p.up : -9))); // how high the fist was wound up
   for (const p of hist.slice(0, -1)) {
     const inward = p.out - now.out, rise = now.up - p.up, extend = p.fold - now.fold;
+    // Overhand: from above the shoulder with a raised elbow, thrown down or across the front.
+    const over = Math.max(0, p.up - now.up) + Math.max(0, inward) * 0.9;
+    if (high > 0.55 && p.up > 0.3 && p.elbowUp > -0.35 && !together && now.up > -0.8 && (now.up < p.up - 0.12 || inward > 0.4) && over > 0.5 * k && now.elbowUp > -0.62 && (now.out < 0.35 || now.fore < 0.7)) { offer('overhand', p, over); continue; }
+    if (high > 0.55) continue; // still on its way over the top
     if (outside > 0.5) {
       // With a raised elbow the swing is obvious early; with a low one, wait until the fist has crossed in front.
       const elbowOut = now.elbowUp > (now.up < -0.5 ? -0.7 : -0.35);
-      if (p.out > 0.45 && !together && (elbowOut ? inward > 0.24 * k : inward > 0.6 * k && now.out < 0.15 && now.up > -0.9)) offer('hook', p, inward * 1.4);
+      if (p.out > 0.45 && !together && !closing && (elbowOut ? inward > 0.15 * k && inward + Math.max(0, rise) * 0.5 > 0.24 * k : inward > 0.6 * k && now.out < 0.15 && now.up > -0.9)) offer('hook', p, inward * 1.4 + (elbowOut ? Math.max(0, rise) * 0.6 : 0));
       continue;
     }
     // Uppercut: one hand drives up from below, elbow still at the ribs, and finishes with the forearm upright.
@@ -41,12 +54,18 @@ export function classify(hist, sensitivity = 1, other = []) {
     }
     if (together) continue;
     // Straight: the forearm points at the camera. An upright forearm is a block, however far the elbow lifts.
+    const gain = now.extension - p.extension;
+    if (now.out - p.out > 0.16 || now.out > 0.4) continue; // winding up, not punching
     if (now.up < -0.35) {
-      if (extend > 0.15 * k && now.fold < 0.79 && now.fore < 0.72 && now.up > -1.35 && rise < 0.1) offer('straight', p, extend * 1.4 + Math.abs(rise) * 0.5, 1.8);
-    } else if (now.fore < 0.75 ? extend > 0.24 * k && now.fold < 0.74 && rise < 0.45
+      // Low down the elbow hardly lifts, so go by the arm stretching out. A hand on its way down passes through quickly; a punch stops there.
+      const there = now.up > -0.85 || (!!prev && Math.abs(now.up - prev.up) < 0.13);
+      if (!reaching && there && now.fore < 0.72 && now.up > -1.45 && rise < 0.1 && !sinking && now.out < 0.03
+        && (extend > 0.15 * k && now.fold < 0.79 || gain > 0.4 * k && now.extension > 0.55 && now.fold < 0.885 || p.fore - now.fore > 0.2 && now.fore < 0.27 && p.up - now.up > 0.18 && now.fold < 0.885)) offer('straight', p, Math.max(extend * 1.4, gain * 0.9, (p.fore - now.fore) * 1.2) + Math.abs(rise) * 0.5, 1.8);
+    } else if (now.extension < 0.1) continue;
+    else if (now.fore < 0.75 ? extend > 0.24 * k && now.fold < 0.74 && rise < 0.45
       // Seen from a low laptop camera a head-high jab keeps some forearm length, but the fist never climbs like a block.
       : now.fore < 0.93 && extend > 0.36 * k && now.fold < 0.6 && now.up < 0.28 && rise < 0.32
-        || stopped && now.fore < 1.05 && extend > 0.36 * k && now.fold < 0.6 && now.up < 0.36 && rise < 0.52) offer('straight', p, extend * 1.4);
+        || stopped && now.fore < 1.05 && extend > 0.29 * k && now.fold < 0.6 && now.up < 0.36 && rise < 0.52) offer('straight', p, extend * 1.4);
   }
   return best;
 }
@@ -69,8 +88,10 @@ export class MotionReader {
     this.neutral = null;
     this.hist = { L: [], R: [] };
     this.cool = { L: 0, R: 0 };
-    this.fired = {}; this.seenAt = {};
-    this.state = { tracked: false, head: { x: 0, duck: 0, back: 0, roll: 0 }, guard: false, hands: { L: null, R: null } };
+    this.fired = {}; this.lowAt = {}; this.seenAt = {};
+    this.filter = new LandmarkFilter();
+    this.lead = 0; // which shoulder is nearer: above 0 left (orthodox), below 0 right (southpaw)
+    this.state = { tracked: false, head: { x: 0, duck: 0, back: 0, roll: 0 }, body: { yaw: 0, tilt: 0 }, dodge: '', guard: '', hands: { L: null, R: null } };
   }
 
   beginCalibration() { this.neutral = null; this.samples = []; }
@@ -79,25 +100,36 @@ export class MotionReader {
   measure(im, aspect) {
     const sx = (p) => (1 - p.x) * aspect; // mirrored, in units of image height
     const [l, r] = [im[11], im[12]];
+    // The middle of the face moves less than the nose when the player only looks around.
+    const face = [NOSE, EAR_L, EAR_R].map((i) => im[i]), mid = (key) => (face[0][key] * 0.4 + (face[1][key] + face[2][key]) * 0.3);
+    const hips = Math.min(...[23, 24].map((i) => im[i]?.visibility ?? 0)) > 0.6;
+    const sh = { x: (sx(l) + sx(r)) / 2, y: (l.y + r.y) / 2 }, hip = hips && { x: (sx(im[23]) + sx(im[24])) / 2, y: (im[23].y + im[24].y) / 2 };
+    const x = (1 - mid('x')) * aspect;
     return {
-      x: sx(im[NOSE]), y: im[NOSE].y,
+      x, y: mid('y'),
       shoulders: Math.hypot((l.x - r.x) * aspect, l.y - r.y),
       arm: Math.max(...['L', 'R'].map((k) => { const { s, e } = ARM[k]; return Math.hypot((im[s].x - im[e].x) * aspect, im[s].y - im[e].y); })),
       ears: Math.hypot((im[EAR_L].x - im[EAR_R].x) * aspect, im[EAR_L].y - im[EAR_R].y),
-      torso: Math.min(...[23, 24].map((i) => im[i]?.visibility ?? 0)) > 0.6 ? Math.hypot(((l.x + r.x) - (im[23].x + im[24].x)) / 2 * aspect, ((l.y + r.y) - (im[23].y + im[24].y)) / 2) : 0,
+      torso: hips ? Math.hypot(sh.x - hip.x, sh.y - hip.y) : 0,
+      lean: hips ? x - hip.x : 0, // head to the side of the hips
+      tilt: hips ? Math.atan2(sh.x - hip.x, Math.max(0.02, hip.y - sh.y)) : null,
       // Positive when the head tips to the player's right.
       roll: Math.atan2(im[EAR_R].y - im[EAR_L].y, Math.abs(sx(im[EAR_R]) - sx(im[EAR_L])) || 1e-4),
     };
   }
 
   /** @returns punches detected in this frame */
-  update({ image, t, w, h }) {
+  update({ image: raw, t, w, h }) {
     const st = this.state;
-    const seen = (i) => (image[i]?.visibility ?? 1) > 0.5;
-    st.tracked = !!image?.length && seen(NOSE) && seen(11) && seen(12);
-    if (!st.tracked) { this.hist.L.length = this.hist.R.length = 0; st.guard = false; return []; }
+    const seen = (i) => (raw[i]?.visibility ?? 1) > 0.5;
+    st.tracked = !!raw?.length && seen(NOSE) && seen(11) && seen(12);
+    if (!st.tracked) { this.hist.L.length = this.hist.R.length = 0; st.guard = st.dodge = ''; this.lostAt ??= t; return []; }
+    // Back after leaving the picture: probably standing somewhere else, so measure the stance again.
+    if (t - (this.lostAt ?? t) > 2500 && this.neutral) this.beginCalibration();
+    this.lostAt = null;
+    const image = this.filter.apply(raw, t, w / h, this.neutral ? this.neutral.shoulders * this.scale : Math.hypot((raw[11].x - raw[12].x) * w / h, raw[11].y - raw[12].y) || 0.2);
 
-    const m = this.measure(image, w / h);
+    const m = (this.m = this.measure(image, w / h));
     const dt = Math.min(0.1, (t - (this.t ?? t - 33)) / 1000);
     this.t = t;
     if (!this.neutral) this.calibrate(m);
@@ -108,7 +140,7 @@ export class MotionReader {
       const goal = {
         x: clamp((m.x - n.x) * k, -0.5, 0.5),
         duck: clamp((m.y - n.y) * k, -0.15, 0.6),
-        back: clamp((1 - scale / n.ref) * 0.9, -0.2, 0.4),
+        back: (m.y - n.y) * k < -0.07 ? 0 : clamp(this.leanBack(m, n, scale), -0.2, 0.4), // head above its usual height: he was bending before, not leaning now
         roll: clamp(m.roll - n.roll, -0.6, 0.6),
       };
       const a = 1 - Math.exp(-dt * 22), slow = 1 - Math.exp(-dt * 9);
@@ -120,12 +152,15 @@ export class MotionReader {
       const small = Math.abs(goal.x) < 0.09 && Math.abs(goal.duck) < 0.09;
       const still = this.settled(m, scale, n.shoulders * scale, t);
       const drift = 1 - Math.exp(-dt * (still.head ? 2.5 : small ? 0.15 : 0));
-      n.x += (m.x - n.x) * drift; n.y += (m.y - n.y) * drift; n.roll += (m.roll - n.roll) * drift;
+      const up = goal.duck < -0.05 ? 1 - Math.exp(-dt * 5) : drift; // standing taller than the reference means the reference was low
+      n.x += (m.x - n.x) * drift; n.y += (m.y - n.y) * up; n.roll += (m.roll - n.roll) * drift;
+      n.lean += (m.lean / (n.shoulders * scale) - n.lean) * drift;
+      this.readBody(m, n, scale, dt);
       // Distance settles on its own, because a boxer's head rarely stops swaying.
       n.ref += (scale - n.ref) * (1 - Math.exp(-dt * (still.distance ? 4 : 0.2)));
     }
 
-    const n = this.neutral ?? { ...m, arm: 0.8 }, unit = n.shoulders * (this.neutral ? this.scale : 1);
+    const n = this.neutral ?? { ...m, arm: 0.8, fore: 0.86 }, unit = n.shoulders * (this.neutral ? this.scale : 1);
     // Learn the real upper-arm length whenever an arm is seen stretched out sideways or hanging.
     if (this.neutral) n.arm += (Math.max(n.arm, Math.min(m.arm / unit, 0.92)) - n.arm) * (1 - Math.exp(-dt));
     // Hands are placed from the middle of the chest, which stays right when the player stands side-on.
@@ -148,16 +183,21 @@ export class MotionReader {
       // Hand position for drawing the glove, relative to the middle of the shoulders.
       // Always follow the model's best estimate, even at low confidence, so a hand never snaps to a stock pose.
       const ed = depth(armLen, elbow), fd = depth(foreLen, fore);
+      const sf = -side * 0.5 * Math.sin(st.body.yaw); // the lead shoulder starts nearer the camera
+      // How straight the arm is: 0 folded in guard, 1 fully stretched.
+      const reach = Math.hypot(elbow.x + fore.x, elbow.y + fore.y, ed + fd) / (armLen + foreLen);
+      now.extension = clamp((reach - 0.35) / 0.55, 0, 1); now.depth = ed + fd;
       st.hands[hand] = follow(st.hands[hand], {
-        ...fromChest(image[wi]), f: clamp((ed + fd) * SHOULDER_M, 0, 0.55),
-        ex: fromChest(image[e]).x, ey: fromChest(image[e]).y, ef: ed * SHOULDER_M,
+        ...fromChest(image[wi]), f: clamp((sf + ed + fd) * SHOULDER_M, -0.18, 0.62), extension: now.extension,
+        ex: fromChest(image[e]).x, ey: fromChest(image[e]).y, ef: (sf + ed) * SHOULDER_M,
+        sx: fromChest(image[s]).x, sy: fromChest(image[s]).y, sf: sf * SHOULDER_M,
       }, dt);
       st.hands[hand].at = performance.now();
       const vis = image[wi].visibility ?? 1;
       if (vis >= 0.3) this.seenAt[hand] = t;
       // Fast fists blur, so forgive a short loss of the hand.
       if (!this.neutral || t - (this.seenAt[hand] ?? -1e9) > 200) { hist.length = 0; up[hand] = false; continue; }
-      up[hand] = now.up > -0.4 && now.out < 0.45 && fore.y > 0 && (now.fore > 0.72 || now.fold > 0.7);
+      up[hand] = this.guardOf(now, fore, fromChest(image[wi]), st.guard);
 
       (this.last ??= {})[hand] = now;
       now2[hand] = now;
@@ -171,26 +211,75 @@ export class MotionReader {
       const since = this.fired[hand] ?? -1e9;
       const hit = classify(hist.filter((p) => p.t > since), this.sensitivity, this.hist[hand === 'L' ? 'R' : 'L']);
       if (!hit) continue;
-      punches.push({ hand, kind: hit.kind, target: hit.kind !== 'uppercut' && (now.up < -0.42 || st.head.duck > 0.14) ? 'body' : 'head', power: clamp((hit.speed - 1.5) / 7, 0.25, 1) });
+      // The same fist rising after a punch to the body is on its way back to guard.
+      if (hit.kind === 'uppercut' && t - (this.lowAt[hand] ?? -1e9) < 950) continue;
+      // A big swing drags the other shoulder forward. Straight after one, that arm has to be clearly stretched to count.
+      if (hit.kind === 'straight' && t - (this.fired[hand === 'L' ? 'R' : 'L'] ?? -1e9) < 220 && now.fore > 0.4 && now.fold > 0.5) continue;
+      punches.push({ hand, kind: hit.kind, dir: this.direction(hist, hand), extension: now.extension, target: hit.kind !== 'uppercut' && hit.kind !== 'overhand' && (now.up < -0.42 || st.head.duck > 0.14) ? 'body' : 'head', power: clamp((hit.speed - 1.5) / 7, 0.25, 1) });
+      if (hit.kind === 'straight' && now.up < -0.42) this.lowAt[hand] = t;
       // A low hand has to travel back up to guard, which must not count as another punch.
-      this.cool[hand] = t + (now.up < -0.5 ? 620 : 330);
+      this.cool[hand] = t + (now.up < -0.5 ? 620 : hit.kind === 'hook' ? 450 : 330);
       this.fired[hand] = t;
     }
-    st.guard = !!(up.L && up.R);
+    // Cover up with both hands, high or at the ribs. A blink in tracking doesn't drop it.
+    const guard = up.L && up.R ? (up.L === 'high' || up.R === 'high' ? 'high' : 'low') : '';
+    if (guard) { st.guard = guard; this.guardT = t; } else if (t - (this.guardT ?? -1e9) > 110) st.guard = '';
     return punches;
+  }
+
+  /** Where one hand is covering: 'high', 'low' or ''. Slightly easier to keep than to enter, so it never flickers. */
+  guardOf(now, fore, at, was) {
+    const e = was ? 0.1 : 0, across = Math.abs(at.x) / SHOULDER_M;
+    if (now.out > 0.45 + e) return '';
+    if (now.up > -0.4 - e && fore.y > 0 && (now.fore > 0.72 - e || now.fold > 0.7 - e)) return 'high';
+    if (now.up > -1.3 - e && now.up <= -0.4 && across < 0.72 + e && fore.y > -0.3 - e && now.fold > 0.6 - e) return 'low';
+    return '';
+  }
+
+  /** Which way a fist has been travelling: x to the player's right, y up, z towards the opponent. */
+  direction(hist, hand) {
+    const a = hist.at(-1), b = hist[Math.max(0, hist.length - 4)], side = hand === 'L' ? -1 : 1;
+    const v = { x: (a.out - b.out) * side, y: a.up - b.up, z: Math.max(0.05, a.depth - b.depth) }, l = Math.hypot(v.x, v.y, v.z);
+    return { x: v.x / l, y: v.y / l, z: v.z / l };
+  }
+
+  /** Leaning away makes the face and body shrink together. Small leans drown in noise, so only clear ones count. */
+  leanBack(m, n, scale) { return (1 - (scale + m.ears / n.ears) / 2 / n.ref) * 2.6; }
+
+  /** Turn and tilt of the chest, and the dodge being made. */
+  readBody(m, n, scale, dt) {
+    const st = this.state, unit = n.shoulders * scale, L = this.last?.L, R = this.last?.R;
+    // The nearer arm looks longer while both hang in guard. Collected slowly: nobody switches stance in an instant.
+    if (L && R && L.fold > 0.5 && R.fold > 0.5 && L.elbowUp < -0.4 && R.elbowUp < -0.4) this.lead += (clamp((L.upper - R.upper) * 6, -1, 1) - this.lead) * (1 - Math.exp(-dt * 1.5));
+    const narrow = Math.max(0, 0.97 - m.shoulders / unit), yaw = Math.min(1.15, 2.1 * Math.sqrt(narrow)) * clamp(this.lead * 4, -1, 1);
+    const k = 1 - Math.exp(-dt * 12);
+    st.body.yaw += (yaw - st.body.yaw) * k;
+    st.body.tilt += ((m.tilt ?? clamp(st.head.x * 1.5, -0.4, 0.4)) - st.body.tilt) * k;
+    const h = st.head, was = st.dodge, lean = m.torso ? m.lean / unit - n.lean : 0, keep = (on, off, key) => (was === key ? off : on);
+    const side = Math.abs(lean) > Math.abs(h.x) / SHOULDER_M ? lean * SHOULDER_M : h.x;
+    st.dodge = h.duck > keep(0.13, 0.08, 'duck') ? 'duck'
+      : Math.abs(lean) > keep(0.21, 0.13, was === 'left' || was === 'right' ? was : '-') || Math.abs(h.x) > keep(0.15, 0.1, was === 'left' || was === 'right' ? was : '-') ? (side < 0 ? 'left' : 'right')
+        : h.back > keep(0.105, 0.06, 'back') ? 'back' : '';
+  }
+
+  /** Shoulder width in the picture as it would be face on, even when the player stands side-on. */
+  bodyUnit(m) {
+    // The player's own proportions, measured facing the camera, show how wide the shoulders really are.
+    const known = this.profile?.torso ?? TORSO;
+    if (m.torso) this.widest = Math.max(this.widest ?? 0, Math.min(0.85, m.shoulders / m.torso) - 0.02);
+    return Math.max(m.shoulders, this.profile?.ears ? m.ears / this.profile.ears * 0.96 : 0, m.torso * Math.max(known, this.profile?.torso ? 0 : this.widest ?? 0));
   }
 
   /** Current body size against calibration: how near the player is standing. */
   bodyScale(m, dt) {
-    const n = this.neutral;
-    // Turning narrows the shoulders, looking aside narrows the ears and bending shortens the torso, but only
-    // distance shrinks all of them, so an ordinary value is
-    // believed over an outlier: the middle of three, or the larger of two.
-    const ratios = [m.shoulders / n.shoulders, m.ears / n.ears];
-    if (n.torso && m.torso) ratios.push(m.torso / n.torso);
-    ratios.sort((a, b) => a - b);
-    const now = clamp(ratios[1], 0.25, 3);
-    this.scale += (now - this.scale) * (1 - Math.exp(-dt * 10));
+    const n = this.neutral, side = m.shoulders / n.shoulders;
+    // Turning narrows the shoulders, looking aside narrows the face and bending shortens the torso. Only distance
+    // changes all of them, so believe the middle one, and never less than the shoulders show.
+    const all = [side, m.ears / n.ears];
+    if (n.torso && m.torso) all.push(m.torso / n.torso);
+    all.sort((a, b) => a - b);
+    const now = clamp(Math.max(side, all[1]), 0.25, 3);
+    this.scale += (now - this.scale) * (1 - Math.exp(-dt * (now > this.scale ? 10 : 5)));
     return this.scale;
   }
 
@@ -200,7 +289,7 @@ export class MotionReader {
     p.push({ t, x: m.x / unit, y: m.y / unit, scale });
     while (t - p[0].t > 1000) p.shift();
     const span = (key) => Math.max(...p.map((q) => q[key])) - Math.min(...p.map((q) => q[key]));
-    const full = t - p[0].t > 850, distance = full && span('scale') < 0.12 * scale;
+    const full = t - p[0].t > 850, distance = full && span('scale') < 0.03 * scale;
     return { distance, head: distance && span('x') < 0.22 && span('y') < 0.22 };
   }
 
@@ -213,8 +302,9 @@ export class MotionReader {
     const cx = avg('x'), cy = avg('y'), sh = avg('shoulders');
     // Wait until the player is actually holding still.
     if (this.samples.some((s) => Math.hypot(s.x - cx, s.y - cy) > sh * 0.18)) return;
-    this.neutral = { x: cx, y: cy, shoulders: sh, ears: avg('ears'), arm: Math.max(this.profile?.arm ?? 0, clamp(avg('arm') / sh, 0.75, 1.05)), fore: this.profile?.fore ?? 0.86, roll: avg('roll'),
-      torso: this.samples.every((q) => q.torso) ? avg('torso') : 0, ref: 1 };
+    const torso = this.samples.every((q) => q.torso) ? avg('torso') : 0, unit = this.bodyUnit({ shoulders: sh, torso, ears: avg('ears') });
+    this.neutral = { x: cx, y: cy, shoulders: unit, ears: avg('ears'), arm: Math.max(this.profile?.arm ?? 0, clamp(avg('arm') / unit, 0.75, 1.05)), fore: this.profile?.fore ?? 0.86, roll: avg('roll'),
+      torso, lean: avg('lean') / unit, ref: 1 };
     this.scale = 1;
     this.past = [];
   }

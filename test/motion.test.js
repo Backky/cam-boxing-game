@@ -29,7 +29,7 @@ function throwPunch(hand, from, to, elbow) {
   return got;
 }
 
-test('guard is recognised after calibration', () => { const { m, t } = ready(); m.update(frame(t + 33)); assert.equal(m.state.guard, true); });
+test('guard is recognised after calibration', () => { const { m, t } = ready(); m.update(frame(t + 33)); assert.equal(m.state.guard, 'high'); });
 test('left straight, exactly once', () => {
   const p = throwPunch('L', [-0.1, 0.05, 0.22], [-0.08, 0.05, 0.58], [-0.15, -0.08, 0.28]);
   assert.deepEqual(p.map((x) => [x.hand, x.kind, x.target]), [['L', 'straight', 'head']]);
@@ -69,5 +69,5 @@ test('stepping back with arms hanging: hands stay down, not forward, and it is n
   const { hands, head, guard } = m.state;
   for (const h of [hands.L, hands.R]) { assert.ok(h.f < 0.06, `reach ${h.f}`); assert.ok(h.y < -0.45, `height ${h.y}`); }
   assert.ok(Math.abs(head.back) < 0.05 && Math.abs(head.duck) < 0.05, JSON.stringify(head));
-  assert.equal(guard, false); assert.equal(n, 0);
+  assert.equal(guard, ''); assert.equal(n, 0);
 });

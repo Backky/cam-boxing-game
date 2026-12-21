@@ -26,6 +26,7 @@
   </section>
   <p id="call" aria-live="polite"></p>
   <p id="big" aria-live="assertive"></p>
+  <p id="readout"></p>
 
   <figure id="cam"><video id="video" playsinline muted></video><canvas id="skeleton"></canvas><figcaption id="camNote">Camera off</figcaption></figure>
   <div id="tools"><button id="viewToggle" type="button">First-person view (T)</button><button id="recenter" type="button">Recentre (C)</button><button id="camToggle" type="button">Hide camera (V)</button><button id="mute" type="button">Mute (M)</button><button id="quit" type="button">Quit (Esc)</button></div>
@@ -54,6 +55,7 @@
     <h2 id="readyTitle">Get in your stance</h2>
     <p id="readyText"></p>
     <progress id="readyBar" max="1" value="0"></progress>
+    <p id="camTip" role="status"></p>
     <button id="skip" type="button">Skip setup</button>
     <ul>
       <li><b>Straights</b> Slip your head left or right, or duck</li>
