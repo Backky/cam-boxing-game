@@ -20,7 +20,7 @@ Browsers only allow the camera on `localhost` or HTTPS, so host the `dist` folde
 
 Works best with your head to waist in the picture and light in front of you. The game checks light, distance, framing and camera speed while you play and says so if something is wrong. Leave the picture for a few seconds and it measures your stance again when you return.
 
-`npm test` replays recorded tracking of a simulated figure (`test/recordings`): dim light, close up, left and right stances, overhands. It fails if detection gets worse.
+`npm test` replays recorded tracking of a simulated figure (`test/recordings`): a close laptop webcam, dim light, left and right stances, overhands. It fails if detection gets worse.
 
 ## Layout
 
@@ -28,7 +28,7 @@ Works best with your head to waist in the picture and light in front of you. The
 | --- | --- |
 | `src/tracker.js`, `src/pose.worker.js` | webcam and pose model, in a worker |
 | `src/motion.js` | landmarks to punches, guard and head movement |
-| `src/filter.js`, `src/camcheck.js` | landmark smoothing, automatic camera checks |
+| `src/filter.js`, `src/arms.js`, `src/camcheck.js` | landmark smoothing, arms in 3D from a close webcam, automatic camera checks |
 | `src/setup.js`, `src/mirror.js` | guided camera setup, empty ring figure |
 | `src/blood.js` | blood, bruises and dents on skin, blood on the view |
 | `src/fight.js` | rules, damage, rounds, opponent brain |

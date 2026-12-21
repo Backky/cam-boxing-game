@@ -30,7 +30,7 @@ export class Tracker {
     this.pump();
   }
 
-  startWorker() {
+  startWorker(model = 'full') {
     return new Promise((resolve, reject) => {
       this.worker = new Worker(new URL('./pose.worker.js', import.meta.url), { type: 'module' });
       this.worker.onerror = (e) => reject(new Error(e.message || 'The tracking worker failed to load.'));
@@ -47,7 +47,7 @@ export class Tracker {
         }
       };
       const base = new URL('.', document.baseURI).href;
-      this.worker.postMessage({ type: 'init', wasmPath: base + 'mediapipe', modelPath: base + 'models/pose_landmarker_lite.task' });
+      this.worker.postMessage({ type: 'init', wasmPath: base + 'mediapipe', modelPath: base + `models/pose_landmarker_${model}.task` });
     });
   }
 

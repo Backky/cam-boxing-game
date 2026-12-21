@@ -389,7 +389,7 @@ const IDLE = { state: 'idle', t: 0, move: null, react: null };
 const avg = { frame: 16, n: 0 };
 let last = performance.now();
 function tick(now) {
-  const raw = Math.min(0.1, (now - last) / 1000);
+  const raw = Math.min(0.1, Math.max(0, (now - last) / 1000));
   last = now;
   let dt = Math.min(0.05, raw);
   // Drop resolution if this machine can't keep up; tracking needs the headroom.

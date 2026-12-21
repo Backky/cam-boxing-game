@@ -64,7 +64,7 @@ const timer = setInterval(draw, 33);
 navigator.mediaDevices.getUserMedia = async () => (stream = canvas.captureStream(30));
 // Deterministic mode: every 1/30 s step goes through the real pose worker, however slowly the page is running.
 let clock = 0;
-async function manual() {
+async function manual(model) {
   const g = window.__game, tr = g.tracker;
   clearInterval(timer);
   g.renderer.setAnimationLoop(null);
@@ -73,7 +73,7 @@ async function manual() {
   performance.now = () => clock;
   if (!tr.stream) await navigator.mediaDevices.getUserMedia();
   tr.running = true;
-  if (!tr.worker) await tr.startWorker();
+  if (!tr.worker) await tr.startWorker(model);
   tr.onPose = tr.onPose ?? g.onPose;
 }
 // What a real webcam does to the picture: smear during the exposure, dim light and grain.
@@ -120,6 +120,13 @@ window.__sim = {
     const at = (b) => { const v = rig.bones[b].getWorldPosition(new THREE.Vector3()).project(cam); return [v.x / 2 + 0.5, 0.5 - v.y / 2]; };
     return [at('L_Hand'), at('R_Hand'), at('Head')];
   },
+  /** Real joint positions in metres, relative to the middle of the shoulders: x to the player's right, y up, z towards the camera. */
+  joints() {
+    const at = (b) => rig.bones[b].getWorldPosition(new THREE.Vector3()), L = at('L_UpperArm'), R = at('R_UpperArm'), mid = L.clone().add(R).multiplyScalar(0.5);
+    return [L, at('L_Forearm'), at('L_Hand'), R, at('R_Forearm'), at('R_Hand')].flatMap((v) => { v.sub(mid); return [-v.x, v.y, v.z]; });
+  },
+  /** A laptop webcam: wide lens, low, close. */
+  lens({ fov = 38, y = 1.5, z = 2.6, look = 1.34 } = {}) { cam.fov = fov; cam.position.set(0, y, z); cam.lookAt(0, look, 0); cam.updateProjectionMatrix(); },
   phase(t) { actor.time = t; },
   distance(z) { cam.position.z = z; }, // move the camera to imitate the player stepping back
   canvas, actor,
