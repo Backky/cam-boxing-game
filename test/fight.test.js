@@ -43,3 +43,12 @@ test('a downed player gets up by punching', () => {
   f.update(1 / 60, still);
   assert.equal(f.phase, 'fight'); assert.equal(f.player.hp, 45);
 });
+
+test('a glove that touches him counts once, and never on top of the punch it belonged to', () => {
+  const f = new Fight('medium', () => 0.99); toFight(f); f.wait = 99;
+  const p = { hand: 'L', kind: 'straight', target: 'head', power: 0.8 }, hp = f.opp.hp;
+  assert.equal(f.playerTouch(p), true); assert.equal(f.playerTouch(p), false);
+  run(f, 0.2); assert.ok(f.opp.hp < hp && f.opp.hp > hp - 5);
+  run(f, 1); f.drain(); f.playerTouch(p); f.playerPunch(p); f.playerTouch(p); run(f, 0.3);
+  assert.deepEqual(f.drain().map((e) => e.type).filter((t) => /^opp/.test(t)), ['oppHit']);
+});

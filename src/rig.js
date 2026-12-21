@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { addWounds } from './blood.js';
+import { createSkin } from './blood.js';
 import { createGlove, orientGlove } from './glove.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -80,7 +80,8 @@ export async function loadRig(id, gloveColor) {
   fbx.traverse((o) => { if (o.isSkinnedMesh) skin = o; });
   const names = [].concat(skin.material).map((m) => m.name);
   skin.material = await Promise.all([].concat(skin.material).map((m) => material(m.name)));
-  const wounds = addWounds(skin.material.find((_, i) => /head/.test(names[i])));
+  const flesh = createSkin();
+  skin.material.forEach((m, i) => { if (/head|body/.test(names[i])) flesh.patch(m, /head/.test(names[i])); });
   skin.castShadow = skin.receiveShadow = true;
   skin.frustumCulled = false;
   fbx.scale.setScalar(0.01);
@@ -146,9 +147,40 @@ export async function loadRig(id, gloveColor) {
     }
   }
 
+  /** Solid shapes for gloves to hit, in world metres: capsules from a to b with radius r. */
+  function colliders() {
+    const at = (bone, y = 0, z = 0) => offset(B[bone], 0, y, z);
+    const list = [
+      { part: 'head', a: at('Head', 0.06, 0.03), b: at('Head', 0.12, 0.035), r: 0.103 },
+      { part: 'body', a: at('Pelvis', 0.06, 0.02), b: at('Spine2', 0.08, 0.02), r: 0.15 },
+    ];
+    for (const s of ['L', 'R']) {
+      const elbow = at(`${s}_Forearm`), wrist = at(`${s}_Hand`), fist = gloves[s].localToWorld(V(0, 0, 0.1));
+      list.push({ part: 'arm', a: at(`${s}_UpperArm`), b: elbow, r: 0.055 }, { part: 'arm', a: elbow, b: wrist, r: 0.047 }, { part: 'arm', a: wrist, b: fist, r: 0.066 });
+    }
+    return list;
+  }
+
+  /** Push the skin in around a world point. push is a world vector in metres. */
+  function dent(point, push, radius = 0.075) {
+    const inv = skin.matrixWorld.clone().invert(), p = point.clone().applyMatrix4(inv);
+    flesh.u.uDentP.value.copy(p);
+    flesh.u.uDentD.value.copy(point).add(push).applyMatrix4(inv).sub(p);
+    const local = radius / skin.matrixWorld.getMaxScaleOnAxis();
+    flesh.u.uDentK.value = 1 / (local * local);
+  }
+
+  /** Mark the skin nearest to a world point. */
+  function stain(point, radius, options) {
+    const p = skin.worldToLocal(point.clone()), pos = skin.geometry.attributes.position, v = V();
+    let best = Infinity, at = 0;
+    for (let i = 0; i < pos.count; i += 5) { const q = skin.getVertexPosition(i, v).distanceToSquared(p); if (q < best) { best = q; at = i; } }
+    flesh.add(v.fromBufferAttribute(pos, at), radius, options);
+  }
+
   const offset = (bone, x, y, z) => bone.getWorldPosition(V()).add(V(x, y, z).applyQuaternion(wq(root)));
   return {
-    root, solve, gloves, wounds, bones: B,
+    root, solve, gloves, flesh, bones: B, colliders, dent, stain,
     headPos: () => offset(B.Head, 0, 0.07, 0.06),
     chestPos: () => offset(B.Spine1, 0, 0.02, 0.1),
   };

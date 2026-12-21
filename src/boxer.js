@@ -14,25 +14,55 @@ export class Boxer {
     this.rig = rig;
     this.time = 0;
     this.pose = basePose();
-    this.sp = { yaw: spring(), pitch: spring(), roll: spring(), body: spring(), jaw: spring() };
+    this.sp = { yaw: spring(), pitch: spring(), roll: spring(), body: spring(), jaw: spring(), pushX: spring(), pushZ: spring(), guard: spring() };
+    this.flesh = null;
     this.lunge = 0; this.blockW = 0; this.slipX = 0;
     this.sway = V(); this.aim = V(0, 1.5, 1.1);
     this.feet = { L: { p: V(0.13, 0, 0.22), t: 1 }, R: { p: V(-0.15, 0, -0.24), t: 1 } };
   }
 
-  hit({ hand, kind, target, power }) {
-    const s = 3 + 6 * power, side = hand === 'L' ? 1 : -1; // the player's left glove turns his head to his left
-    if (target === 'body') { this.sp.body.v += s * 0.6; this.sp.pitch.v += s * 0.35; return; }
-    this.sp.jaw.v += s * 0.5;
-    if (kind === 'straight') { this.sp.pitch.v -= s * 1.25; this.sp.yaw.v += side * s * 0.35; }
-    else if (kind === 'hook') { this.sp.yaw.v += side * s * 1.7; this.sp.roll.v -= side * s * 0.7; }
+  /** A punch lands. dir is the way the glove was travelling, point where it touched him. */
+  hit({ hand, kind, target, power, light = false }, point = null, dir = null) {
+    const s = light ? 2 + 2 * power : 4.5 + 8.5 * power, side = hand === 'L' ? 1 : -1; // the player's left glove turns his head to his left
+    this.sp.pushZ.v -= s * (target === 'body' ? 0.1 : 0.13);
+    this.sp.pushX.v += (dir ? dir.x : 0) * s * 0.12;
+    this.sp.guard.v += s * (target === 'body' ? 1.1 : 1.7);
+    if (point) this.flesh = { point: point.clone(), dir: (dir ?? V(0, 0, -1)).clone(), size: Math.min(0.034, 0.008 + s * 0.0022), t: 0, target, off: null };
+    if (target === 'body') { this.sp.body.v += s * 0.9; this.sp.pitch.v += s * 0.6; this.sp.yaw.v += side * s * 0.25; return; }
+    this.sp.jaw.v += s * 0.6;
+    if (kind === 'straight') { this.sp.pitch.v -= s * 1.25; this.sp.yaw.v += side * s * 0.4; }
+    else if (kind === 'hook') { this.sp.yaw.v += side * s * 1.7; this.sp.roll.v -= side * s * 0.8; }
     else this.sp.pitch.v -= s * 1.9;
+  }
+
+  /** A glove is leaning on him: he gives way a little instead of being passed through. */
+  press({ part, n, pen }, dt) {
+    const k = Math.min(0.12, pen) * dt;
+    this.sp.pushZ.v -= n.z * k * 90; this.sp.pushX.v -= n.x * k * 90;
+    if (part === 'head') { this.sp.pitch.v -= n.z * k * 500; this.sp.yaw.v -= n.x * k * 500; }
+    if (part === 'arm') this.sp.guard.v += k * 250;
+  }
+
+  /** Skin sinks under the glove, then wobbles back. */
+  updateFlesh(dt) {
+    const f = this.flesh;
+    if (!f) return;
+    f.t += dt;
+    const base = f.target === 'body' ? this.rig.chestPos() : this.rig.headPos();
+    f.off ??= f.point.clone().sub(base);
+    const k = f.t < 0.05 ? 1 : Math.exp(-(f.t - 0.05) * 11) * Math.cos((f.t - 0.05) * 38);
+    this.rig.dent(base.add(f.off), f.dir.clone().multiplyScalar(f.size * k));
+    if (f.t > 0.6) { this.rig.dent(f.point, V()); this.flesh = null; }
   }
 
   /** @param target world position of the player's head */
   update(dt, o, target, celebrate = false) {
     const T = (this.time += dt), p = this.pose, base = basePose(), rig = this.rig;
-    for (const k in this.sp) step(this.sp[k], dt);
+    for (let left = dt; left > 0; left -= 0.012) { // small steps keep stiff springs stable on slow frames
+      const h = Math.min(left, 0.012);
+      for (const k in this.sp) k.startsWith('push') ? step(this.sp[k], h, 55, 9) : k === 'guard' ? step(this.sp[k], h, 120, 13) : step(this.sp[k], h);
+    }
+    const pushX = Math.max(-0.2, Math.min(0.2, this.sp.pushX.x)), pushZ = Math.max(-0.3, Math.min(0.08, this.sp.pushZ.x));
     const down = o.state === 'down', rising = o.state === 'rise';
     const fall = down ? clamp01(o.t / 0.75) : rising ? 1 - ease(o.t / 1.4) : 0;
     rig.root.rotation.set(0, 0, 0); rig.root.position.set(0, 0, 0); rig.root.updateMatrixWorld();
@@ -78,9 +108,12 @@ export class Boxer {
     }
     this.lunge = punching ? lunge : this.lunge + (lunge - this.lunge) * (1 - Math.exp(-dt * 14));
 
-    p.pelvis.set(this.sway.x + this.slipX * 0.6, base.pelvis.y + bob - crouch, this.sway.z + this.lunge - this.sp.body.x * 0.12);
+    p.pelvis.set(this.sway.x + this.slipX * 0.6 + pushX, base.pelvis.y + bob - crouch, this.sway.z + this.lunge - this.sp.body.x * 0.14 + pushZ);
     // Guard hands travel with the torso.
-    for (const h of [lh, rh]) { h.x += p.pelvis.x + this.slipX * 0.5; h.y += bob - crouch * 0.8; h.z += this.sway.z + this.lunge * 0.85; }
+    for (const h of [lh, rh]) { h.x += p.pelvis.x + this.slipX * 0.5; h.y += bob - crouch * 0.8; h.z += this.sway.z + this.lunge * 0.85 + pushZ * 0.8; }
+    // A clean shot jolts his guard open for a moment.
+    const loose = Math.max(-0.3, Math.min(1.2, this.sp.guard.x));
+    lh.x += loose * 0.09; rh.x -= loose * 0.09; lh.y -= loose * 0.13; rh.y -= loose * 0.13; lh.z -= loose * 0.04; rh.z -= loose * 0.04;
 
     if (punching) {
       const left = m.hand === 'L', side = left ? 1 : -1, hand = left ? lh : rh, pole = left ? lp : rp;
@@ -106,9 +139,9 @@ export class Boxer {
     }
 
     p.hipYaw = base.hipYaw + (yaw - base.yaw) * 0.5;
-    p.yaw = yaw + this.sp.yaw.x * 0.2;
-    p.pitch = pitch + this.sp.body.x * 0.5 + this.sp.pitch.x * 0.12;
-    p.roll = roll - this.slipX * 1.6;
+    p.yaw = yaw + this.sp.yaw.x * 0.25;
+    p.pitch = pitch + this.sp.body.x * 0.5 + Math.max(-0.3, this.sp.pitch.x * 0.22);
+    p.roll = roll - this.slipX * 1.6 + this.sp.roll.x * 0.2;
     p.headYaw = this.sp.yaw.x * 0.9;
     p.headPitch = 0.14 + this.sp.pitch.x * 0.7;
     p.headRoll = -this.slipX * 0.6 + this.sp.roll.x * 0.6;
@@ -117,13 +150,15 @@ export class Boxer {
     this.stepFeet(dt, p);
     if (fall > 0) this.applyFall(fall, p);
     rig.solve(p);
+    this.updateFlesh(dt);
+    rig.flesh.update(dt);
   }
 
   /** Feet stay planted and take small steps when the hips drift away from them. */
   stepFeet(dt, p) {
     const want = {
-      L: V(p.pelvis.x + 0.13, 0, this.sway.z + this.lunge * 0.95 + 0.22),
-      R: V(p.pelvis.x - 0.15, 0, this.sway.z + this.lunge * 0.3 - 0.24),
+      L: V(p.pelvis.x + 0.13, 0, this.sway.z + this.lunge * 0.95 + 0.22 + this.sp.pushZ.x * 0.8),
+      R: V(p.pelvis.x - 0.15, 0, this.sway.z + this.lunge * 0.3 - 0.24 + this.sp.pushZ.x * 0.8),
     };
     for (const s of ['L', 'R']) {
       const f = this.feet[s], other = this.feet[s === 'L' ? 'R' : 'L'], gap = f.p.distanceTo(want[s]);

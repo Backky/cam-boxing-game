@@ -28,7 +28,7 @@
   <p id="big" aria-live="assertive"></p>
 
   <figure id="cam"><video id="video" playsinline muted></video><canvas id="skeleton"></canvas><figcaption id="camNote">Camera off</figcaption></figure>
-  <div id="tools"><button id="recenter" type="button">Recentre (C)</button><button id="camToggle" type="button">Hide camera (V)</button><button id="mute" type="button">Mute (M)</button><button id="quit" type="button">Quit (Esc)</button></div>
+  <div id="tools"><button id="viewToggle" type="button">First-person view (T)</button><button id="recenter" type="button">Recentre (C)</button><button id="camToggle" type="button">Hide camera (V)</button><button id="mute" type="button">Mute (M)</button><button id="quit" type="button">Quit (Esc)</button></div>
 
   <main id="menu">
     <h1>Southside Boxing</h1>
@@ -37,7 +37,14 @@
     <fieldset id="levels"><legend>Difficulty</legend></fieldset>
     <div class="go">
       <button id="start" class="primary" type="button">Fight with camera</button>
+      <button id="ring" type="button">Empty ring</button>
       <button id="keys" type="button">Use keyboard instead</button>
+    </div>
+    <div class="tune">
+      <label for="sens">Punch sensitivity <output id="sensOut" for="sens"></output></label>
+      <input id="sens" type="range" min="70" max="140" step="5" value="100">
+      <small>Raise it if punches are missed. Lower it if blocking counts as a punch.</small>
+      <button id="redo" type="button">Redo camera setup</button>
     </div>
     <p id="error" role="alert"></p>
     <p class="fine">Video is analysed on this computer and never uploaded. Clear about 1.5 m of space before you swing.</p>
@@ -47,6 +54,7 @@
     <h2 id="readyTitle">Get in your stance</h2>
     <p id="readyText"></p>
     <progress id="readyBar" max="1" value="0"></progress>
+    <button id="skip" type="button">Skip setup</button>
     <ul>
       <li><b>Straights</b> Slip your head left or right, or duck</li>
       <li><b>Hooks</b> Duck under it or lean back</li>

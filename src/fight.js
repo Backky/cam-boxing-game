@@ -50,6 +50,7 @@ export class Fight {
     this.wait = 1.5;
     this.pending = [];
     this.recent = []; // the player's last few punches, which he learns to read
+    this.time = 0; this.lastPunch = { L: -9, R: -9 }; this.lastTouch = { L: -9, R: -9 };
     this.poise = 0; // seconds during which he can't be staggered again
   }
 
@@ -62,6 +63,8 @@ export class Fight {
     if (this.phase !== 'fight') return;
     const pl = this.player, o = this.opp;
     pl.thrown += 1;
+    this.lastPunch[p.hand] = this.time;
+    this.pending = this.pending.filter((q) => !(q.touch && q.p.hand === p.hand)); // that contact was this punch
     const tired = 0.25 + 0.75 * pl.stamina;
     pl.stamina = Math.max(0, pl.stamina - 0.08 - 0.05 * p.power);
     const key = p.hand + p.kind + p.target, stale = Math.min(4, this.recent.filter((k) => k === key).length);
@@ -86,11 +89,33 @@ export class Fight {
     this.emit('swing', { ...p, outcome });
   }
 
+  /** A glove ran into him without being recognised as a proper punch. Counts for a little, if it was quick. */
+  playerTouch(p) {
+    const pl = this.player;
+    if (this.phase !== 'fight' || this.opp.state === 'block') return false;
+    if (this.time - this.lastPunch[p.hand] < 0.4 || this.time - this.lastTouch[p.hand] < 0.45) return false;
+    this.lastTouch[p.hand] = this.time;
+    const key = p.hand + 'touch', stale = Math.min(4, this.recent.filter((k) => k === key).length);
+    this.recent.push(key);
+    if (this.recent.length > 5) this.recent.shift();
+    pl.stamina = Math.max(0, pl.stamina - 0.06);
+    // Held back briefly in case the same movement is about to be recognised as a full punch.
+    this.pending.push({ t: 0.12, p, touch: true, dmg: (1 + 2.5 * p.power) * (0.25 + 0.75 * pl.stamina) * STALE[stale] });
+    return true;
+  }
+
   setOpp(state, move = null) { this.opp.state = state; this.opp.t = 0; if (move || state === 'idle') this.opp.move = move; }
 
-  resolvePlayer({ p, outcome, tired, counter, stale }) {
+  resolvePlayer({ p, outcome, tired, counter, stale, touch, dmg: light }) {
     const pl = this.player, o = this.opp;
     if (this.phase !== 'fight') return;
+    if (touch) {
+      pl.dealt += light; o.hp -= light;
+      if (p.target === 'head') o.wounds += light;
+      this.emit('oppTouched', { ...p, dmg: light });
+      if (o.hp <= 0) this.oppDown();
+      return;
+    }
     if (outcome === 'slip') { this.emit('oppSlip', p); pl.combo = 0; return; }
     let dmg = PLAYER_DMG[p.kind][p.hand] * (0.6 + 0.6 * p.power) * tired * (p.target === 'body' ? 0.85 : 1) * STALE[stale];
     if (outcome === 'block') { o.hp = Math.max(1, o.hp - dmg * 0.1); this.emit('oppBlock', p); pl.combo = 0; return; }
@@ -198,6 +223,7 @@ export class Fight {
 
   update(dt, { head, guard }) {
     const pl = this.player, o = this.opp;
+    this.time += dt;
     pl.stamina = Math.min(1, pl.stamina + dt * (guard ? 0.2 : 0.15));
     if (pl.combo && (pl.comboT -= dt) <= 0) pl.combo = 0;
     this.phaseT += this.phase === 'intro' || this.phase === 'rest' ? -dt : dt;

@@ -20,8 +20,8 @@ button:disabled { opacity: .55; cursor: progress; }
 #menu, #ready, #result, #hud, #cam, #tools { display: none; }
 [data-screen=menu] #menu, [data-screen=ready] #ready, [data-screen=over] #result { display: block; }
 [data-screen=fight] #hud { display: grid; }
-[data-screen=fight] #tools { display: flex; }
-.camera[data-screen=fight] #cam, .camera[data-screen=ready] #cam { display: block; }
+[data-screen=fight] #tools, [data-screen=practice] #tools { display: flex; }
+.camera[data-screen=fight] #cam, .camera[data-screen=practice] #cam, .camera[data-screen=ready] #cam { display: block; }
 
 #menu { position: fixed; inset: 0 auto 0 0; width: min(34rem, 100%); padding: clamp(1.25rem, 5vh, 3.5rem) clamp(1.25rem, 4vw, 3.5rem); overflow-y: auto; background: linear-gradient(90deg, rgba(11, 13, 18, .94) 70%, rgba(11, 13, 18, 0)); }
 h1 { font-size: clamp(2.8rem, 6vw, 4.6rem); line-height: .92; font-weight: 700; text-wrap: balance; }
@@ -60,7 +60,7 @@ fieldset input:focus-visible + span { outline: 3px solid var(--amber); outline-o
 #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(120, 0, 0, 0) 45%, rgba(150, 8, 8, .85)); }
 #cam { position: fixed; right: 1rem; bottom: 1rem; width: clamp(130px, 17vw, 230px); border-radius: 4px; overflow: hidden; border: 1px solid rgba(241, 237, 228, .35); background: #000; }
 /* Faded rather than removed: browsers may stop delivering frames from a video that is not displayed. */
-[data-screen=fight] #cam:not(.on) { opacity: 0; pointer-events: none; }
+[data-screen=fight] #cam:not(.on), [data-screen=practice] #cam:not(.on) { opacity: 0; pointer-events: none; }
 body:not(.camera) #camToggle, body:not(.camera) #recenter { display: none; }
 #video { display: block; width: 100%; transform: scaleX(-1); }
 #skeleton { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); }
@@ -78,3 +78,12 @@ dl { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; margin: 1
 dd { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
 @media (max-width: 640px) { #cam { bottom: 4rem; } .bar b { font-size: 1rem; } .clock strong { font-size: 1.7rem; } #hud { gap: .6rem; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+body:not([data-screen=practice]) #viewToggle, #skip { display: none; }
+.guided #skip { display: inline-block; }
+.guided #ready ul { display: none; }
+.tune { margin-top: 1.2rem; max-width: 26rem; display: grid; gap: .3rem; justify-items: start; }
+.tune label { font-family: var(--head); font-size: 1.15rem; font-weight: 600; }
+.tune input { width: 100%; accent-color: var(--red); }
+.tune small { color: var(--dim); font-size: .9rem; }
+.tune button { font-size: .95rem; padding: .3rem .7rem; margin-top: .3rem; }

@@ -65,6 +65,7 @@ function follow(cur, goal, dt) {
 export class MotionReader {
   constructor() {
     this.sensitivity = 1;
+    this.profile = null; // arm proportions from the guided setup
     this.neutral = null;
     this.hist = { L: [], R: [] };
     this.cool = { L: 0, R: 0 };
@@ -135,11 +136,14 @@ export class MotionReader {
       const { s, e, w: wi } = ARM[hand], hist = this.hist[hand], side = hand === 'L' ? -1 : 1;
       const rel = (a, b) => ({ x: (image[b].x - image[a].x) * (w / h) / unit, y: (image[b].y - image[a].y) / unit });
       const elbow = rel(e, s), fore = rel(wi, e), wrist = rel(wi, s);
-      const armLen = n.arm, foreLen = armLen * 0.86;
+      const armLen = n.arm, foreLen = armLen * (n.fore ?? 0.86);
       // How far a limb of known length points at the camera. The first part is ignored because, near full
       // apparent length, a few pixels of noise would otherwise look like a big reach.
       const depth = (len, v) => Math.max(0, Math.sqrt(Math.max(0, len * len - v.x * v.x - v.y * v.y)) - 0.4 * len) / 0.6;
-      const now = { t, fore: Math.hypot(fore.x, fore.y) / foreLen, out: wrist.x * side, up: wrist.y, elbowUp: elbow.y, fold: Math.hypot(elbow.x, elbow.y) / armLen };
+      const now = { t, fore: Math.hypot(fore.x, fore.y) / (this.profile?.fore ? foreLen * 0.878 : foreLen), // a measured forearm reads longer than the default the punch rules were tuned on
+         out: wrist.x * side, up: wrist.y, elbowUp: elbow.y, fold: Math.hypot(elbow.x, elbow.y) / armLen,
+        elbowOut: elbow.x * side, upper: Math.hypot(elbow.x, elbow.y), lower: Math.hypot(fore.x, fore.y),
+        seen: (image[wi].visibility ?? 1) > 0.6 && image[wi].x > 0.02 && image[wi].x < 0.98 };
 
       // Hand position for drawing the glove, relative to the middle of the shoulders.
       // Always follow the model's best estimate, even at low confidence, so a hand never snaps to a stock pose.
@@ -209,7 +213,7 @@ export class MotionReader {
     const cx = avg('x'), cy = avg('y'), sh = avg('shoulders');
     // Wait until the player is actually holding still.
     if (this.samples.some((s) => Math.hypot(s.x - cx, s.y - cy) > sh * 0.18)) return;
-    this.neutral = { x: cx, y: cy, shoulders: sh, ears: avg('ears'), arm: clamp(avg('arm') / sh, 0.75, 1.05), roll: avg('roll'),
+    this.neutral = { x: cx, y: cy, shoulders: sh, ears: avg('ears'), arm: Math.max(this.profile?.arm ?? 0, clamp(avg('arm') / sh, 0.75, 1.05)), fore: this.profile?.fore ?? 0.86, roll: avg('roll'),
       torso: this.samples.every((q) => q.torso) ? avg('torso') : 0, ref: 1 };
     this.scale = 1;
     this.past = [];

@@ -56,19 +56,41 @@ export class BloodView {
   }
 }
 
+export const MAX_STAINS = 24;
 /**
- * Adds cuts, a nosebleed and bruising to a fighter's head material.
- * Placed by position on the unposed head (cm), so it works for every face.
+ * Everything that happens to a fighter's skin: cuts and bruises on the face, blood stains and red marks
+ * anywhere, and a dent where a glove is pressing in. Marks are placed on the unposed body (cm), so they
+ * stay put on the skin as he moves.
  */
-export function addWounds(material) {
-  const amount = { value: 0 };
-  material.onBeforeCompile = (sh) => {
-    sh.uniforms.uWounds = amount;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = vec3(position.x, position.z, -position.y); // the mesh is stored Z-up');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+export function createSkin() {
+  const v4 = () => new THREE.Vector4();
+  const u = {
+    uWounds: { value: 0 },
+    uStains: { value: Array.from({ length: MAX_STAINS }, v4) }, // position, radius
+    uStainInfo: { value: Array.from({ length: MAX_STAINS }, v4) }, // 0 blood or 1 red mark, run length, strength
+    uDentP: { value: new THREE.Vector3() }, uDentD: { value: new THREE.Vector3() }, uDentK: { value: 1 },
+  };
+  let next = 0;
+  return {
+    u,
+    add(p, radius, { mark = false, run = 0, strength = 1 } = {}) {
+      u.uStains.value[next].set(p.x, p.z, -p.y, radius);
+      u.uStainInfo.value[next].set(mark ? 1 : 0, 0, strength, run);
+      next = (next + 1) % MAX_STAINS;
+    },
+    clear() { u.uWounds.value = 0; next = 0; for (const q of u.uStains.value) q.set(0, 0, 0, 0); u.uDentD.value.set(0, 0, 0); },
+    update(dt) { for (const q of u.uStainInfo.value) { if (q.x === 0) q.y += (q.w - q.y) * (1 - Math.exp(-dt * 0.7)); else q.z *= Math.exp(-dt * 0.02); } }, // blood runs, marks fade
+    patch(material, face) {
+      material.customProgramCacheKey = () => (face ? 'skin-face' : 'skin-body');
+      material.onBeforeCompile = (sh) => {
+        Object.assign(sh.uniforms, u);
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;\nuniform vec3 uDentP, uDentD;\nuniform float uDentK;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = vec3(position.x, position.z, -position.y); // the mesh is stored Z-up')
+          .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n{ vec3 q = transformed - uDentP; transformed += uDentD * exp(-dot(q, q) * uDentK); }');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vRest;
       uniform float uWounds;
+      uniform vec4 uStains[${MAX_STAINS}], uStainInfo[${MAX_STAINS}];
       float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float wNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(wHash(i), wHash(i + vec2(1, 0)), f.x), mix(wHash(i + vec2(0, 1)), wHash(i + vec2(1, 1)), f.x), f.y); }
@@ -78,8 +100,9 @@ export function addWounds(material) {
         float side = abs(p.x - top.x - wob) + (wNoise(p * 3.0) - 0.5) * 0.45;
         return smoothstep(width, width * 0.45, side) * smoothstep(-0.35, 0.1, y) * smoothstep(len, len * 0.7, y);
       }`)
-      .replace('#include <map_fragment>', `#include <map_fragment>
-      if (uWounds > 0.0) {
+          .replace('#include <map_fragment>', `#include <map_fragment>
+      float wet = 0.0;
+      ${face ? `if (uWounds > 0.0) {
         vec2 p = vRest.xy; float front = smoothstep(5.0, 8.0, vRest.z), w = uWounds;
         float n = wNoise(p * 0.8) * 0.6 + wNoise(p * 2.3) * 0.4;
         float bruise = (smoothstep(3.6, 0.8, distance(p, vec2(4.6, 167.2))) + smoothstep(3.4, 0.8, distance(p, vec2(-4.4, 165.6)))) * (0.5 + n * 0.7) * front;
@@ -89,10 +112,31 @@ export function addWounds(material) {
         b = max(b, wRun(p, vec2(4.7, 170.4), 11.0 * smoothstep(0.3, 1.0, w), 0.7));
         b = max(b, wRun(p, vec2(-3.6, 171.2), 8.0 * smoothstep(0.6, 1.0, w), 0.55));
         b = max(b, smoothstep(2.6, 0.5, length((p - vec2(0.4, 161.0)) * vec2(0.8, 1.5))) * smoothstep(0.35, 0.65, n) * smoothstep(0.5, 1.0, w));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.006, 0.008), clamp(b * front, 0.0, 1.0) * 0.93);
-      }`);
+        wet = clamp(b * front, 0.0, 1.0) * 0.93;
+      }` : ''}
+      for (int i = 0; i < ${MAX_STAINS}; i++) {
+        vec4 s = uStains[i], info = uStainInfo[i];
+        if (s.w <= 0.0) continue;
+        vec3 q = vRest - s.xyz;
+        float d = length(q), reach = s.w * 2.6;
+        if (abs(q.x) > reach || abs(q.z) > reach || q.y > reach || q.y < -reach - info.y) continue;
+        float n = wNoise(vRest.xy * 0.9 + s.x) * 0.6 + wNoise(vRest.xy * 2.7 + s.y) * 0.4;
+        if (info.x > 0.5) { // reddened skin
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.92, 0.42, 0.4), smoothstep(s.w * 1.25, s.w * 0.2, d) * (0.55 + n * 0.6) * info.z * 0.75);
+          continue;
+        }
+        float b = smoothstep(s.w, s.w * 0.6, d + (n - 0.5) * s.w * 1.7);
+        b = max(b, smoothstep(0.76, 0.84, wNoise(vRest.xy * 1.5 + s.yx)) * smoothstep(reach, s.w, d)); // flecks
+        float skin = smoothstep(9.0, 6.0, abs(q.z));
+        b = max(b, wRun(vRest.xy, s.xy + vec2(s.w * 0.25, 0.0), info.y, 0.5) * skin);
+        b = max(b, wRun(vRest.xy, s.xy - vec2(s.w * 0.4, 0.0), info.y * 0.6, 0.38) * skin);
+        wet = max(wet, b * info.z * 0.93);
+      }
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.006, 0.008), wet);`)
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.24, wet);');
+      };
+    },
   };
-  return amount;
 }
 
 export const BLOOD = new THREE.Color('#8e0a0c');
